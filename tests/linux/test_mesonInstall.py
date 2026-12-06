@@ -31,6 +31,8 @@ PREFIX = "/usr"
 #: What the build's options take from the dev shell.
 OPTIONS = {
 	"cldr_data": "LINDA_NVDA_CLDR_DIR",
+	"cldr_annotations": "LINDA_CLDR_ANNOTATIONS_DIR",
+	"louis_tables": "LINDA_LOUIS_TABLES_DIR",
 	"espeak_library": "LINDA_ESPEAK_LIB",
 	"espeak_data": "LINDA_ESPEAK_DATA_DIR",
 	"icu_lib_dir": "LINDA_ICU_LIB_DIR",
@@ -59,7 +61,7 @@ def meson(
 		text=True,
 		check=False,
 		timeout=timeout,
-		env={**os.environ, "PKG_CONFIG_PATH": os.environ["LINDA_PKG_CONFIG_PATH"], **(env or {})},
+		env={**os.environ, **(env or {})},
 	)
 
 
@@ -77,7 +79,11 @@ def options(work: Path, *leftOut: str) -> list[str]:
 		libraries.mkdir()
 		for name, path in builtFiles().items():
 			(libraries / name).symlink_to(path)
-	given = [f"-D{name}={os.environ[variable]}" for name, variable in OPTIONS.items() if name not in leftOut]
+	given = [
+		f"-D{name}={value}"
+		for name, variable in OPTIONS.items()
+		if name not in leftOut and (value := os.environ.get(variable))
+	]
 	return [f"-Dprebuilt_libraries={libraries}", *given]
 
 
@@ -177,7 +183,7 @@ def test_installsTheLayoutAndNothingElse(installed: Installed):
 
 def test_installsTheDocumentationWhereNvdaLooksWhenRunFromSource(installed: Installed):
 	"""documentationUtils.getDocFilePath looks in user_docs beside the program's folder; each page is the
-	one tools/build-artifacts writes into the checkout, with Linda's notice at its top."""
+	one in the development build, with Linda's notice at its top."""
 	docs = installed.appDir.parent / "user_docs"
 	languages = sorted(d.name for d in docs.iterdir())
 	assert len(languages) > 50 and {"en", "pl", "de_CH", "zh_TW"} <= set(languages), languages
@@ -189,7 +195,9 @@ def test_installsTheDocumentationWhereNvdaLooksWhenRunFromSource(installed: Inst
 	):
 		text = (docs / language / f"{page}.html").read_text(encoding="utf-8")
 		assert '<body>\n<div id="lindaNotice" role="note"><p>This is NVDA\'s own documentation' in text
-		assert text == (ROOT / "user_docs" / language / f"{page}.html").read_text(encoding="utf-8")
+		assert text == (harness.SOURCE.parent / "user_docs" / language / f"{page}.html").read_text(
+			encoding="utf-8"
+		)
 	for name in ("styles.css", "numberedHeadings.css", "favicon.ico"):
 		assert (docs / "en" / name).is_file(), name
 	assert not list(docs.rglob("*.md")) and not list(docs.rglob("*.xliff"))
@@ -239,7 +247,8 @@ def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 		"LINDA_ESPEAK_DATA_DIR": os.environ["LINDA_ESPEAK_DATA_DIR"],
 		"LINDA_ICU_LIB_DIR": os.environ["LINDA_ICU_LIB_DIR"],
 		"LINDA_ICU_VERSION_MAJOR": os.environ["LINDA_ICU_VERSION_MAJOR"],
-		"LINDA_OPENEVV_DRIVER_DIR": os.environ["LINDA_OPENEVV_DRIVER_DIR"],
+		"LINDA_OPENEVV_DRIVER_DIR": os.environ.get("LINDA_OPENEVV_DRIVER_DIR", ""),
+		"LINDA_WINE_DIR": None,
 	}
 
 
@@ -357,13 +366,16 @@ def test_systemEspeakIsTheLibraryBySonameAndItsOwnData(tmp_path: Path):
 		"Name: espeak-ng\nDescription: a stand-in\nVersion: 1.52.0\nLibs: -L${libdir} -lespeak-ng\n",
 		encoding="utf-8",
 	)
+	pkgConfigPath = os.pathsep.join(
+		filter(None, (str(fake / "lib/pkgconfig"), os.environ.get("PKG_CONFIG_PATH")))
+	)
 	done = meson(
 		"setup",
 		str(tmp_path / "build"),
 		str(ROOT),
 		f"--prefix={PREFIX}",
 		*options(tmp_path, "espeak_library", "espeak_data"),
-		env={"PKG_CONFIG_PATH": f"{fake}/lib/pkgconfig:{os.environ['LINDA_PKG_CONFIG_PATH']}"},
+		env={"PKG_CONFIG_PATH": pkgConfigPath},
 		timeout=300,
 	)
 	assert done.returncode == 0, done.stdout[-6000:] + done.stderr[-6000:]
@@ -394,7 +406,7 @@ def test_configureNamesWhatIsMissing(tmp_path: Path, option: str, value: str, me
 
 
 def test_noCldrDataNamesBothOptions(tmp_path: Path):
-	given = options(tmp_path, "cldr_data")
+	given = options(tmp_path, "cldr_data", "cldr_annotations")
 	done = meson(
 		"setup", str(tmp_path / "build"), str(ROOT), *given, "-Dcldr_annotations=/nonexistent", timeout=300
 	)
@@ -403,6 +415,7 @@ def test_noCldrDataNamesBothOptions(tmp_path: Path):
 	assert "-Dcldr_annotations" in done.stdout and "-Dcldr_data" in done.stdout, done.stdout[-3000:]
 
 
+@pytest.mark.needsVariable("LINDA_CLDR_ANNOTATIONS_DIR")
 def test_dictionariesAreGeneratedFromTheDistributionsCldr(tmp_path: Path):
 	"""Without cldr_data the build generates the CLDR dictionaries from the CLDR annotations
 	cldr_annotations names, as tools/cldrDictionaries.py writes them, under the names of NVDA's own
@@ -415,7 +428,7 @@ def test_dictionariesAreGeneratedFromTheDistributionsCldr(tmp_path: Path):
 			str(build),
 			str(ROOT),
 			f"--prefix={PREFIX}",
-			*options(tmp_path, "cldr_data"),
+			*options(tmp_path, "cldr_data", "cldr_annotations"),
 			f"-Dcldr_annotations={annotations}",
 			"-Ddoc_languages=en",
 		),

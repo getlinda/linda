@@ -398,6 +398,8 @@
             # tests/linux/test_atril.py.
             LINDA_ATRIL = "${pkgs.mate.atril}";
             LINDA_MIME_DATA = "${pkgs.shared-mime-info}/share";
+            # LibreOffice for tests/linux/test_writer.py.
+            LINDA_LIBREOFFICE = "${pkgs.libreoffice}";
             LINDA_JAVA = "${pkgs.jdk}/bin/java";
             LINDA_JAVA_ATK_WRAPPER = "${pkgs.callPackage ./nix/java-atk-wrapper.nix { }}";
 

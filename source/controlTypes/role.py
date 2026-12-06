@@ -548,6 +548,7 @@ silentRolesOnFocus: set[Role] = {
 	Role.TREEVIEWITEM,
 	Role.STATICTEXT,
 	Role.BORDER,
+	Role.PARAGRAPH,
 }
 
 

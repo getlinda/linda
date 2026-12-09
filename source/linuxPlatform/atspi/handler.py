@@ -1653,7 +1653,7 @@ def _rawFocusCandidate(event) -> Node | None:
 		if node is None and role not in _SELECTION_CONTAINERS:
 			# Qt focuses a list or tab bar while one of its items carries the focused state, as Win32
 			# lists fire focus on child 0; IAccessibleHandler asks accFocus there.
-			node = _focusedItemIn(source)
+			node = _focusedItemIn(source) or _onlySelectedItemIn(source)
 		return node or source
 	return source
 
@@ -1975,6 +1975,24 @@ def _focusedItemIn(container: Node) -> Node | None:
 	c = client()
 	try:
 		found = c.firstMatchWithState(container, "focused")
+	except NodeGone:
+		return None
+	return found if found is not None and found != container else None
+
+
+def _onlySelectedItemIn(container: Node) -> Node | None:
+	"""The one selected item of a container none of whose items has the focused state. A GTK 3 tree view
+	focused before its window shows, as a wx dialog focuses its list in its constructor, leaves its
+	cursor unset, so no row says it is focused; its selected row is the focus a Win32 list reports.
+	More than one selected item says nothing of which has the focus. GTK 3 only: a GTK 4 list selects
+	its first item while its keyboard focus is still before it, and the first Down lands there."""
+	c = client()
+	try:
+		if c.toolkit(container) != "gtk":
+			return None
+		if "Selection" not in c.interfaces(container) or c.selectedCount(container) != 1:
+			return None
+		found = c.selectedChild(container)
 	except NodeGone:
 		return None
 	return found if found is not None and found != container else None

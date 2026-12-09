@@ -67,6 +67,7 @@ TEXT = {
 	"sliderLabel": "Volume:",
 	"progressLabel": "Progress:",
 	"listLabel": "Items:",
+	"listDialogTitle": "Pick an item",
 	"listItems": tuple(f"Item {i}" for i in range(1, 6)),
 	"treeLabel": "Files:",
 	"treeColumns": ("Name", "Size"),

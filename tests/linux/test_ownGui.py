@@ -300,7 +300,7 @@ def test_startAfterSignInIsOfferedAndSaysWhyThisCopyCannot(desktop: DesktopSessi
 
 	step(desktop, "Insert+n", "Preferences sub Menu P 1 of 9")
 	step(desktop, "Return", "Settings... S 1 of 4")
-	step(desktop, "Return", "Categories: list", "General 1 of 19")
+	step(desktop, "Return", "Categories: list", "General 1 of 20")
 	for _press in range(12):
 		mark = desktop.mark()
 		desktop.press("Tab")
@@ -446,6 +446,7 @@ CATEGORY_NAMES = (
 	"Resource Monitor",
 	"Math",
 	"Add-on Store",
+	"Tesseract OCR",
 	"Advanced",
 )
 
@@ -621,7 +622,7 @@ def test_settingsDialogFromTheMenuChangesTheNvdaKeysAndLayout(desktop: DesktopSe
 		"Linda Settings: General (normal configuration) dialog",
 		# The list is spoken before the item it has selected, as on Windows.
 		"Categories: list",
-		"General 1 of 19",
+		"General 1 of 20",
 	)
 	time.sleep(SETTLE)
 	assert not [text for text in desktop.spokenSince(mark) if text.startswith("OK button")]
@@ -634,7 +635,7 @@ def test_settingsDialogFromTheMenuChangesTheNvdaKeysAndLayout(desktop: DesktopSe
 
 	step(desktop, "Insert+n", "Preferences sub Menu P 1 of 9")
 	step(desktop, "Return", "Settings... S 1 of 4")
-	step(desktop, "Return", "Categories: list", "General 1 of 19")
+	step(desktop, "Return", "Categories: list", "General 1 of 20")
 	downToKeyboard(desktop)
 	# Applied, and kept although the dialog was then cancelled.
 	step(desktop, "Tab", "Keyboard layout: combo box laptop collapsed Alt plus K")

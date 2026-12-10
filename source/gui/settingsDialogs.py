@@ -39,6 +39,7 @@ from linuxPlatform.resourceMonitor import gui as resourceMonitorGui
 from linuxPlatform.soundThemes import gui as soundThemesGui
 import logHandler
 import platformFeatures
+from linuxPlatform import tesseract
 from platformFeatures import Feature
 import queueHandler
 import requests
@@ -3900,6 +3901,47 @@ class RemoteSettingsPanel(SettingsPanel):
 				_remoteClient.terminate()
 
 
+class TesseractOcrPanel(SettingsPanel):
+	# Translators: The title of the OCR panel.
+	title = _("Tesseract OCR")
+	helpId = "Win10OcrSettings"
+
+	def makeSettings(self, settingsSizer):
+		sHelper = guiHelper.BoxSizerHelper(self, sizer=settingsSizer)
+		self.languageCodes = tesseract.getLanguages()
+		# Translators: Label for an option in the OCR settings panel.
+		languageLabel = _("Recognition &language:")
+		self.languageChoice = sHelper.addLabeledControl(
+			languageLabel,
+			wx.Choice,
+			choices=[tesseract.getLanguageDescription(lang) for lang in self.languageCodes],
+		)
+		self.bindHelpEvent("Win10OcrSettingsRecognitionLanguage", self.languageChoice)
+		if self.languageCodes:
+			try:
+				self.languageChoice.Selection = self.languageCodes.index(tesseract.getConfigLanguage())
+			except (LookupError, ValueError):
+				self.languageChoice.Selection = 0
+
+		# Translators: Label for an option in the OCR settings panel.
+		autoRefreshText = _("Periodically &refresh recognized content")
+		self.autoRefreshCheckbox = sHelper.addItem(wx.CheckBox(self, label=autoRefreshText))
+		self.bindHelpEvent("Win10OcrSettingsAutoRefresh", self.autoRefreshCheckbox)
+		self.autoRefreshCheckbox.SetValue(config.conf["tesseractOcr"]["autoRefresh"])
+
+		# Translators: The label for a setting in OCR settings to automatically say all on result.
+		autoSayAllText = _("Automatically say all on result")
+		self.autoSayAllOnResultCheckbox = sHelper.addItem(wx.CheckBox(self, label=autoSayAllText))
+		self.bindHelpEvent("Win10OcrSettingsAutoSayAllOnResult", self.autoSayAllOnResultCheckbox)
+		self.autoSayAllOnResultCheckbox.SetValue(config.conf["tesseractOcr"]["autoSayAllOnResult"])
+
+	def onSave(self):
+		if self.languageCodes:
+			config.conf["tesseractOcr"]["language"] = self.languageCodes[self.languageChoice.Selection]
+		config.conf["tesseractOcr"]["autoRefresh"] = self.autoRefreshCheckbox.IsChecked()
+		config.conf["tesseractOcr"]["autoSayAllOnResult"] = self.autoSayAllOnResultCheckbox.IsChecked()
+
+
 class AdvancedPanelControls(
 	gui.contextHelp.ContextHelpMixin,
 	wx.Panel,  # wxPython does not seem to call base class initializer, put last in MRO
@@ -5788,6 +5830,8 @@ class NVDASettingsDialog(MultiCategorySettingsDialog):
 	# add-on update related controls.
 	if not globalVars.appArgs.secure:
 		categoryClasses.append(AddonStorePanel)
+	if platformFeatures.isSupported(Feature.CONTENT_RECOGNITION) and tesseract.isAvailable():
+		categoryClasses.append(TesseractOcrPanel)
 	# And finally the Advanced panel which should always be last.
 	if not globalVars.appArgs.secure:
 		categoryClasses.append(AdvancedPanel)

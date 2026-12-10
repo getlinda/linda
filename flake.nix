@@ -285,6 +285,8 @@
               # programs and a Qt editor to read.
               marco
               xdotool
+              # OCR's engine, which Linda takes from the system, with English alone for the tests.
+              (tesseract.override { enableLanguages = [ "eng" ]; })
               wmctrl
               setxkbmap
               caja

@@ -483,7 +483,7 @@ def test_focusAndSpeechAreTheSameWithAndWithoutIt(tmp_path: Path):
 
 
 CATEGORIES = [
-	f"{name} {index} of 19"
+	f"{name} {index} of 20"
 	for index, name in enumerate(
 		(
 			"General",
@@ -504,6 +504,7 @@ CATEGORIES = [
 			"Resource Monitor",
 			"Math",
 			"Add-on Store",
+			"Tesseract OCR",
 			"Advanced",
 		),
 		1,

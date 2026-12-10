@@ -680,7 +680,7 @@ def test_resourceMonitorSettingsPanelSavesAndApplies(desktop: DesktopSession, tm
 		"Return",
 		"Linda Settings: General (normal configuration) dialog",
 		"Categories: list",
-		"General 1 of 19",
+		"General 1 of 20",
 	)
 	for index, category in enumerate(
 		(
@@ -702,7 +702,7 @@ def test_resourceMonitorSettingsPanelSavesAndApplies(desktop: DesktopSession, tm
 		),
 		start=2,
 	):
-		_step(desktop, "Down", f"{category} {index} of 19")
+		_step(desktop, "Down", f"{category} {index} of 20")
 
 	# Change all 4 settings from defaults.
 	_step(

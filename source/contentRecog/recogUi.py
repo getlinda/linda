@@ -42,7 +42,7 @@ def _shouldBlockScreenCurtainEnable(focusObj: NVDAObjects.NVDAObject) -> bool:
 
 def _captureImage(imageInfo: RecogImageInfo) -> ctypes.Array:
 	sb = screenBitmap.ScreenBitmap(imageInfo.recogWidth, imageInfo.recogHeight)
-	return sb.captureImage(
+	return sb.capturePixels(
 		imageInfo.screenLeft,
 		imageInfo.screenTop,
 		imageInfo.screenWidth,
@@ -61,6 +61,10 @@ class RecogResultNVDAObject(cursorManager.CursorManager, NVDAObjects.NVDAObject)
 	# Translators: The title of the document used to present the result of content recognition.
 	name = _("Result")
 	treeInterceptor = None
+
+	def _get_isInForeground(self) -> bool:
+		# Activating text clicks on the screen, which holds only while the recognized window is in front.
+		return self.parent.isInForeground
 
 	def __init__(self, result=None, obj=None):
 		self.parent = parent = api.getFocusObject()

@@ -66,6 +66,24 @@ Starting Linda while another copy of Linda runs replaces that copy.
 
 In a Wayland session, install linda-keyd first, with the screen reader you use today. Without it Linda starts, speaks and reads the screen, but has no keys.
 
+## One-command install (community script)
+
+`contrib/install-easy.sh` is a community-maintained installer that does all of the step-by-step setup below in one run, on any systemd distribution. It detects your distribution (Debian/Ubuntu/Kali, Fedora, openSUSE, Arch, NixOS or anything else with systemd), installs the MATE desktop when there is no graphical session yet, sets up PipeWire and the accessibility bus, installs Nix with the official installer, installs Linda into your Nix profile, creates the user autostart entry, and starts Linda in your current X11 session when one is running.
+
+Linda is deliberately **not** started at the login screen: when run as a system service in the display manager's environment it enters an infinite restart loop (see issue #164), so the script starts Linda only after you sign in, and leaves the greeter's environment accessibility-ready.
+
+What it does NOT do: it never removes Orca, never replaces your display manager, and never touches your existing desktops.
+
+```bash
+git clone https://github.com/getlinda/linda
+cd linda
+sudo bash contrib/install-easy.sh "$USER"
+```
+
+Options: `LINDA_NO_REBOOT=1` skip the reboot prompt, `LINDA_NO_SWAP=1` skip the automatic swapfile for the first compile, `LINDA_NO_DM=1` leave the display manager completely untouched, `LINDA_DESKTOP=force` install MATE even if another desktop exists.
+
+Read the script before running it with sudo — as with anything you download.
+
 ## Setting up, step by step
 
 Linda is developed and used every day on NixOS with the MATE desktop.

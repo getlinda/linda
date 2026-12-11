@@ -11,6 +11,7 @@ NVDA scripts or GUI call the L{recognizeNavigatorObject} function with the recog
 """
 
 import ctypes  # noqa: I001
+import threading
 from typing import TYPE_CHECKING
 import api
 import ui
@@ -21,7 +22,6 @@ import controlTypes
 import browseMode
 import cursorManager
 import eventHandler
-import exceptions
 import textInfos
 from logHandler import log
 from speech import sayAll
@@ -149,6 +149,9 @@ class RefreshableRecogResultNVDAObject(RecogResultNVDAObject, LiveText):
 	):
 		self.recognizer = recognizer
 		self.imageInfo = imageInfo
+		self._captureLock = threading.Lock()
+		#: Identifies the capture that may still go on to recognition; None after a cancel.
+		self._captureToken: object | None = None
 		super().__init__(result=None, obj=obj)
 		LiveText.initOverlayClass(self)
 
@@ -158,13 +161,37 @@ class RefreshableRecogResultNVDAObject(RecogResultNVDAObject, LiveText):
 			# more. This means the user dismissed the recognition result, so we
 			# shouldn't recognize again.
 			return
-		imgInfo = self.imageInfo
+		# Reading and scaling a large image takes time that NVDA's main thread must not spend.
+		with self._captureLock:
+			self._captureToken = token = object()
+		threading.Thread(
+			target=self._captureAndRecognize,
+			args=(token, onResult),
+			name="contentRecogCapture",
+			daemon=True,
+		).start()
+
+	def _captureAndRecognize(self, token: object, onResult: onRecognizeResultCallbackT):
 		try:
-			pixels = _captureImage(imgInfo)
-		except (RuntimeError, exceptions.CallCancelled) as e:
-			onResult(e)
+			pixels = _captureImage(self.imageInfo)
+		# Whatever goes wrong must reach onResult, or the recognition never ends.
+		except Exception as e:  # noqa: BLE001
+			with self._captureLock:
+				cancelled = token is not self._captureToken
+			if not cancelled:
+				onResult(e)
 			return
-		self.recognizer.recognize(pixels, self.imageInfo, onResult)
+		with self._captureLock:
+			# Cancelled while the image was being read: nothing is to be recognized, or reported.
+			if token is not self._captureToken:
+				return
+			self.recognizer.recognize(pixels, self.imageInfo, onResult)
+
+	def cancel(self):
+		"""Cancel the recognition in progress, whether it is reading the image or recognizing it."""
+		with self._captureLock:
+			self._captureToken = None
+			self.recognizer.cancel()
 
 	def _onFirstResult(self, result: RecognitionResult | Exception):
 		global _activeRecog
@@ -282,7 +309,7 @@ def recognizeNavigatorObject(recognizer: ContentRecognizer):
 		ui.message(notVisibleMsg)
 		return
 	if _activeRecog:
-		_activeRecog.recognizer.cancel()
+		_activeRecog.cancel()
 	# Translators: Reporting when content recognition (e.g. OCR) begins.
 	ui.message(_("Recognizing"))
 	_activeRecog = RefreshableRecogResultNVDAObject(recognizer=recognizer, imageInfo=imgInfo)

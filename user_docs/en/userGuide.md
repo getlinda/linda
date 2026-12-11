@@ -1771,6 +1771,9 @@ This can also be done in the [Tesseract OCR category](#Win10OcrSettings) of the 
 
 Recognition reads what is on the screen, so the content must be visible and not covered by another window.
 It is only available in X11 sessions, and can be used while [Screen Curtain](#VisionScreenCurtain) is enabled.
+On screens whose contents are scaled up, such as with `GDK_SCALE=2`, the area that is recognized may not be the one of the navigator object.
+
+If Tesseract is not installed, or has no language data, NVDA says so when you press the recognition command, and the Tesseract OCR category of the settings dialog says so too.
 
 <!-- KC:beginInclude -->
 To recognize the text in the current navigator object using Tesseract OCR, press NVDA+r.

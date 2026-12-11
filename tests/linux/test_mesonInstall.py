@@ -240,6 +240,8 @@ def test_installPathsNameWhatTheBuildFoundAndBuilt(installed: Installed):
 		"LINDA_ICU_LIB_DIR": os.environ["LINDA_ICU_LIB_DIR"],
 		"LINDA_ICU_VERSION_MAJOR": os.environ["LINDA_ICU_VERSION_MAJOR"],
 		"LINDA_OPENEVV_DRIVER_DIR": os.environ["LINDA_OPENEVV_DRIVER_DIR"],
+		# Empty unless the build was given one: OCR then runs the first tesseract on PATH.
+		"LINDA_TESSERACT": "",
 	}
 
 

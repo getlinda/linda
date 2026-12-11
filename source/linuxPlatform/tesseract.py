@@ -5,12 +5,12 @@
 """The tesseract program and its languages, which contentRecog.tesseractOcr recognizes with.
 
 The program and its language data are the system's, as Windows OCR's are Windows': installing a
-distribution's language package adds the language. LINDA_TESSERACT names another program to run.
+distribution's language package adds the language. LINDA_TESSERACT names another program to run, as
+an installation that was given one has fixed it.
 
 The settings dialog imports this as NVDA starts, so nothing here may import NVDA's objects.
 """
 
-import functools
 import os
 import shutil
 import subprocess
@@ -18,6 +18,8 @@ import subprocess
 import config
 import languageHandler
 from logHandler import log
+
+from linuxPlatform import installSettings
 
 PROGRAM_VARIABLE = "LINDA_TESSERACT"
 #: Seconds one recognition may take.
@@ -110,14 +112,34 @@ _NVDA_LANGUAGES = {
 
 
 def findProgram() -> str | None:
-	"""The tesseract program, or None when there is none."""
-	return os.environ.get(PROGRAM_VARIABLE) or shutil.which("tesseract")
+	"""The tesseract program: the one LINDA_TESSERACT names, or the installation fixed, or the first on
+	PATH; None when there is none, which is also what a name that is no program gives.
+
+	Asked every time, so that installing tesseract needs no restart: looking is cheap.
+	"""
+	named = installSettings.get(PROGRAM_VARIABLE)
+	if named:
+		return named if os.path.isfile(named) and os.access(named, os.X_OK) else None
+	return shutil.which("tesseract")
 
 
-def getLanguages() -> list[str]:
-	"""The languages tesseract has data for, as its -l option takes them; none without tesseract."""
+#: The languages tesseract listed last, kept because asking runs the program; None before the first
+#: time. Only a list with something in it is kept, so that installing a language needs no restart.
+_languages: list[str] | None = None
+
+
+def getLanguages(refresh: bool = False) -> list[str]:
+	"""The languages tesseract has data for, as its -l option takes them; none without tesseract.
+
+	:param refresh: Ask tesseract again instead of repeating what it listed before, as the settings
+		panel does when it opens, in case a language has been installed since.
+	"""
+	global _languages
+	if _languages and not refresh:
+		return _languages
 	program = findProgram()
 	if program is None:
+		_languages = None
 		return []
 	try:
 		done = subprocess.run(
@@ -132,11 +154,25 @@ def getLanguages() -> list[str]:
 		log.error("Listing tesseract's languages failed", exc_info=True)  # noqa: G201
 		return []
 	# The first line says where the data is.
-	return sorted(
+	languages = sorted(
 		lang
 		for lang in done.stdout.splitlines()[1:]
 		if lang and lang not in _NOT_LANGUAGES and "/" not in lang
 	)
+	_languages = languages or None
+	return languages
+
+
+def getUnavailableReason() -> str | None:
+	"""What to tell a person who cannot use OCR for want of tesseract or of its language data, or None
+	when they can. Asks tesseract for its languages if it has not been asked."""
+	if findProgram() is None:
+		# Translators: Reported when OCR is used, but the tesseract program is not installed.
+		return _("Tesseract OCR is not available: tesseract is not installed")
+	if not getLanguages():
+		# Translators: Reported when OCR is used, but tesseract has no language data.
+		return _("Tesseract OCR is not available: tesseract has no language data installed")
+	return None
 
 
 def getLanguageDescription(lang: str) -> str:
@@ -160,19 +196,13 @@ def _getInitialLanguage(nvdaLang: str, ocrLangs: list[str]) -> str:
 
 
 def getConfigLanguage() -> str:
-	"""The user's language for recognition, chosen and saved at the first use.
+	"""The user's language for recognition: the one they chose if tesseract has it, else the one that
+	suits NVDA's language. Nothing is saved: the choice is the person's to make in the settings.
 
 	:raises LookupError: If there are no languages.
 	"""
+	languages = getLanguages()
 	lang = config.conf["tesseractOcr"]["language"]
-	if lang and lang in getLanguages():
+	if lang in languages:
 		return lang
-	lang = _getInitialLanguage(languageHandler.getLanguage(), getLanguages())
-	config.conf["tesseractOcr"]["language"] = lang
-	return lang
-
-
-@functools.cache
-def isAvailable() -> bool:
-	"""Whether tesseract is installed, asked once, for the settings dialog's list of categories."""
-	return findProgram() is not None
+	return _getInitialLanguage(languageHandler.getLanguage(), languages)

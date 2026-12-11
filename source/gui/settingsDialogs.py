@@ -3908,7 +3908,11 @@ class TesseractOcrPanel(SettingsPanel):
 
 	def makeSettings(self, settingsSizer):
 		sHelper = guiHelper.BoxSizerHelper(self, sizer=settingsSizer)
-		self.languageCodes = tesseract.getLanguages()
+		# Asked again, in case a language has been installed since it was last asked for.
+		self.languageCodes = tesseract.getLanguages(refresh=True)
+		reason = tesseract.getUnavailableReason()
+		if reason:
+			sHelper.addItem(wx.StaticText(self, label=reason))
 		# Translators: Label for an option in the OCR settings panel.
 		languageLabel = _("Recognition &language:")
 		self.languageChoice = sHelper.addLabeledControl(
@@ -3917,11 +3921,12 @@ class TesseractOcrPanel(SettingsPanel):
 			choices=[tesseract.getLanguageDescription(lang) for lang in self.languageCodes],
 		)
 		self.bindHelpEvent("Win10OcrSettingsRecognitionLanguage", self.languageChoice)
+		self._shownLanguage = None
 		if self.languageCodes:
-			try:
-				self.languageChoice.Selection = self.languageCodes.index(tesseract.getConfigLanguage())
-			except (LookupError, ValueError):
-				self.languageChoice.Selection = 0
+			self._shownLanguage = tesseract.getConfigLanguage()
+			self.languageChoice.Selection = self.languageCodes.index(self._shownLanguage)
+		else:
+			self.languageChoice.Disable()
 
 		# Translators: Label for an option in the OCR settings panel.
 		autoRefreshText = _("Periodically &refresh recognized content")
@@ -3936,7 +3941,8 @@ class TesseractOcrPanel(SettingsPanel):
 		self.autoSayAllOnResultCheckbox.SetValue(config.conf["tesseractOcr"]["autoSayAllOnResult"])
 
 	def onSave(self):
-		if self.languageCodes:
+		# Only a language the person changed is saved: the one shown at first may be a default.
+		if self.languageCodes and self.languageCodes[self.languageChoice.Selection] != self._shownLanguage:
 			config.conf["tesseractOcr"]["language"] = self.languageCodes[self.languageChoice.Selection]
 		config.conf["tesseractOcr"]["autoRefresh"] = self.autoRefreshCheckbox.IsChecked()
 		config.conf["tesseractOcr"]["autoSayAllOnResult"] = self.autoSayAllOnResultCheckbox.IsChecked()
@@ -5830,7 +5836,8 @@ class NVDASettingsDialog(MultiCategorySettingsDialog):
 	# add-on update related controls.
 	if not globalVars.appArgs.secure:
 		categoryClasses.append(AddonStorePanel)
-	if platformFeatures.isSupported(Feature.CONTENT_RECOGNITION) and tesseract.isAvailable():
+	# Listed whether or not tesseract is installed: the panel says what is missing.
+	if platformFeatures.isSupported(Feature.CONTENT_RECOGNITION):
 		categoryClasses.append(TesseractOcrPanel)
 	# And finally the Advanced panel which should always be last.
 	if not globalVars.appArgs.secure:

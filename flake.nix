@@ -219,6 +219,10 @@
           packages = {
             default = linda;
             inherit linda;
+            # Linda with nixpkgs' tesseract, for OCR on a system that has none of its own. It has the
+            # data for every language: linda.override { tesseract = pkgs.tesseract.override {
+            # enableLanguages = [ "eng" ]; }; } has fewer.
+            linda-tesseract = linda.override { tesseract = pkgs.tesseract; };
             inherit (pythonInterpreter.pkgs)
               brlapi
               configobj

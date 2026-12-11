@@ -4,6 +4,7 @@
 
 """Recognition of text with Tesseract, in place of upstream's Windows OCR."""
 
+import math
 import os
 import subprocess
 import threading
@@ -44,6 +45,10 @@ def _parseTsv(tsv: str) -> list[list[dict[str, str | int]]]:
 	return list(lines.values())
 
 
+#: The most pixels an image for recognition has, which holds a recognition to a few seconds.
+MAX_PIXELS = 6_000_000
+
+
 class TesseractOcr(ContentRecognizer):
 	@classmethod
 	def _get_allowAutoRefresh(cls) -> bool:
@@ -68,14 +73,15 @@ class TesseractOcr(ContentRecognizer):
 		#: Counts recognitions and cancellations, so that a cancelled one reports nothing.
 		self._generation = 0
 
-	def getResizeFactor(self, width: int, height: int) -> int:
-		# Tesseract is made for print scanned at 300 DPI, and reads the screen's small text badly.
+	def getResizeFactor(self, width: int, height: int) -> int | float:
+		# Tesseract is made for print scanned at 300 DPI, and reads the screen's small text badly, so a
+		# small image is made larger. A large one is not: the time it takes grows with the pixels, so
+		# the image is held to MAX_PIXELS, which for a large window means shrinking it.
 		area = width * height
-		if area < 500_000:
-			return 3
-		if area < 4_000_000:
-			return 2
-		return 1
+		if area <= 0:
+			return 1
+		wanted = 3 if area < 500_000 else 2 if area < 4_000_000 else 1
+		return min(wanted, math.sqrt(MAX_PIXELS / area))
 
 	def recognize(self, pixels, imageInfo: RecogImageInfo, onResult: onRecognizeResultCallbackT):
 		with self._lock:

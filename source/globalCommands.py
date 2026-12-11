@@ -3544,12 +3544,12 @@ class GlobalCommands(ScriptableObject):
 	)
 	def script_recognizeWithTesseractOcr(self, gesture: "inputCore.InputGesture"):
 		from contentRecog import recogUi, tesseractOcr
+		from linuxPlatform import tesseract
 
 		try:
 			recognizer = tesseractOcr.TesseractOcr()
 		except LookupError:
-			# Translators: Reported when OCR is not available.
-			ui.message(_("Tesseract OCR not available"))
+			ui.message(tesseract.getUnavailableReason())
 			return
 		recogUi.recognizeNavigatorObject(recognizer)
 
@@ -3562,8 +3562,7 @@ class GlobalCommands(ScriptableObject):
 
 		languages = tesseract.getLanguages()
 		if not languages:
-			# Translators: Reported when OCR is not available.
-			ui.message(_("Tesseract OCR not available"))
+			ui.message(tesseract.getUnavailableReason())
 			return
 		try:
 			index = languages.index(config.conf["tesseractOcr"]["language"]) + 1
@@ -5279,7 +5278,8 @@ class GlobalCommands(ScriptableObject):
 	@script(
 		description=_(
 			# Translators: Input help mode message for the Resource Monitor uptime command.
-			"Announces the system's uptime. If pressed twice, copies the information to the clipboard.",
+			"Announces the system's uptime. "
+			"If pressed twice, copies the information to the clipboard.",
 		),
 		category=SCRCAT_RESOURCE_MONITOR,
 		speakOnDemand=True,
@@ -5292,7 +5292,8 @@ class GlobalCommands(ScriptableObject):
 	@script(
 		description=_(
 			# Translators: Input help mode message for the Resource Monitor GPU info command.
-			"Announces GPU usage and temperature. If pressed twice, copies the information to the clipboard.",
+			"Announces GPU usage and temperature. "
+			"If pressed twice, copies the information to the clipboard.",
 		),
 		category=SCRCAT_RESOURCE_MONITOR,
 		speakOnDemand=True,
@@ -5305,7 +5306,8 @@ class GlobalCommands(ScriptableObject):
 	@script(
 		description=_(
 			# Translators: Input help mode message for the Resource Monitor GPU memory command.
-			"Announces GPU memory usage. If pressed twice, copies the information to the clipboard.",
+			"Announces GPU memory usage. "
+			"If pressed twice, copies the information to the clipboard.",
 		),
 		category=SCRCAT_RESOURCE_MONITOR,
 		speakOnDemand=True,

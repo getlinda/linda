@@ -280,6 +280,11 @@ print("; ".join(missing))
     error('-Dopenevv_driver names @0@, which holds no openevv.py'.format(openevv))
   endif
 
+  tesseract = get_option('tesseract')
+  if tesseract != '' and not fs.is_file(tesseract)
+    error('-Dtesseract names @0@, which is not a file'.format(tesseract))
+  endif
+
   install_paths = configure_file(
     input: 'linux/installPaths.py.in',
     output: 'installPaths.py',
@@ -292,6 +297,7 @@ print("; ".join(missing))
       'ICU_LIB_DIR': icu_lib_dir,
       'ICU_VERSION_MAJOR': icu_major,
       'OPENEVV_DRIVER_DIR': openevv,
+      'TESSERACT': tesseract,
       'WINE_DIR_ENTRY': get_option('wine_bridge') ? '\t"LINDA_WINE_DIR": "' + wine_dir + '",\n' : '',
     },
   )

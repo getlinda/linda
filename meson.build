@@ -280,10 +280,62 @@ print("; ".join(missing))
     error('-Dopenevv_driver names @0@, which holds no openevv.py'.format(openevv))
   endif
 
+  gdm_helper = ''
+  # polkit loads action definitions from its system data directory, including on systems with
+  # Linda installed elsewhere. Keep the greeter entry points in the distribution's /usr tree.
+  if prefix == '/usr' and (prefix / get_option('datadir')) == '/usr/share'
+    gdm_dir = '/usr/lib/linda-gdm'
+    gdm_helper = gdm_dir / 'linda-set-gdm-autostart'
+    user_units = '/usr/lib/systemd/user'
+    install_data('linux/gdm/linda-gdm.service', install_dir: user_units)
+    install_data('linux/gdm/linda-gdm.desktop', install_dir: '/usr/share/gdm/greeter/autostart')
+    install_data('linux/gdm/50-linda.conf',
+      install_dir: user_units / 'gnome-session@gnome-login.target.d',
+    )
+    install_data('linux/gdm/linda-set-gdm-autostart',
+      install_dir: gdm_dir,
+      install_mode: 'rwxr-xr-x',
+    )
+    configure_file(
+      input: 'linux/gdm/io.github.mudb0y.linda.gdm.policy.in',
+      output: 'io.github.mudb0y.linda.gdm.policy',
+      configuration: {'HELPER': gdm_helper},
+      install_dir: '/usr/share/polkit-1/actions',
+    )
+    # Capture the dependency paths of the selected Python, then use them explicitly at runtime
+    # without processing site customization or .pth files in GDM.
+    path_probe = 'import json, sys; print(json.dumps(sys.argv[1:] or sys.path))'
+    path_literal = 'import json, sys; print(json.dumps(sys.argv[1]))'
+    imports = run_command(python, '-I', '-c', path_probe, check: true).stdout().strip()
+    resources = [pkglibdir, espeak_data]
+    if espeak_library.startswith('/')
+      resources += espeak_library
+    endif
+    if openevv != ''
+      resources += openevv
+    endif
+    foreach lib : ['libicuuc.so.', 'libicudata.so.', 'libicui18n.so.']
+      resources += icu_lib_dir / (lib + icu_major)
+    endforeach
+    resource_paths = run_command(python, '-I', '-c', path_probe, resources, check: true).stdout().strip()
+    configure_file(
+      input: 'linux/gdm/launch.py.in',
+      output: 'launch.py',
+      configuration: {
+        'PYTHON': run_command(python, '-I', '-c', path_literal, python.full_path(), check: true).stdout().strip(),
+        'APP': run_command(python, '-I', '-c', path_literal, appdir, check: true).stdout().strip(),
+        'IMPORTS': imports,
+        'RESOURCES': resource_paths,
+      },
+      install_dir: gdm_dir,
+    )
+  endif
+
   install_paths = configure_file(
     input: 'linux/installPaths.py.in',
     output: 'installPaths.py',
     configuration: {
+      'GDM_HELPER': gdm_helper,
       'VBUF_LIB': pkglibdir / 'libnvdaVbuf.so',
       'VBUF_ENGINE': pkglibdir / 'libbre_vbuf.so',
       'PWSINK_LIB': pkglibdir / 'libpwsink.so',

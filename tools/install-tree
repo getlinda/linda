@@ -11,6 +11,7 @@ interpreter the program runs on, which honours DESTDIR as meson does.
 
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -57,7 +58,10 @@ def copyTree(fromDir: Path, toDir: Path, skip=lambda relative: False) -> int:
 			if (here / name).is_symlink():
 				target.symlink_to(os.readlink(here / name))
 			else:
-				shutil.copy2(here / name, target)
+				shutil.copyfile(here / name, target)
+				# Installed code and generated files are shared with the GDM account. Keep
+				# executable bits, while giving write access only to the installation owner.
+				target.chmod(0o644 | (here / name).stat().st_mode & 0o111)
 			count += 1
 		# A link to a directory is copied as a link, not walked.
 		names[:] = [name for name in names if not (here / name).is_symlink()]
@@ -65,6 +69,7 @@ def copyTree(fromDir: Path, toDir: Path, skip=lambda relative: False) -> int:
 
 
 def main() -> None:
+	os.umask(stat.S_IWGRP | stat.S_IWOTH)
 	appDir, artefactsDir, installPaths, docsDir = sys.argv[1:5]
 	destDir = os.path.abspath(os.environ["DESTDIR"]) if os.environ.get("DESTDIR") else ""
 	target = Path(destDir + appDir) if destDir else Path(appDir)

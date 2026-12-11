@@ -536,6 +536,25 @@ Exec=/home/YOU/.nix-profile/bin/linda
 
 sway reads no autostart entries; there the line `exec linda` in sway's configuration does the same.
 
+### Starting Linda at the GNOME login screen
+
+Install Linda with Meson using `--prefix=/usr`, the standard `/usr/share` data directory, and a
+system-wide Python 3.13 environment. Polkit only reads the system action directory, so an install
+under `/usr/local` does not provide greeter integration. Linda checks the installed code, interpreter,
+dependencies and their paths for root ownership and group/world write permissions before enabling
+the feature and before starting it in GDM.
+
+In GNOME's desktop session, select **Start Linda at the GNOME login screen** in Linda's General
+settings and authenticate as an administrator. The preference is off by default and applies to
+the entire machine. The greeter uses eSpeak NG and a temporary configuration. The reader runs
+while the greeter has the seat and resumes when you return to it with **Switch User**. The personal
+autostart setting still controls Linda after sign-in.
+
+The greeter masks all editable text, including the username in **Not listed?**. GNOME can expose a
+revealed password as an ordinary editable field. The same mask covers that case without relying on
+the field's name, language or prior focus. GNOME handles keyboard navigation directly and Linda
+automatically restarts if the reader crashes.
+
 ## When something goes wrong
 
 * Linda went quiet or stopped answering: start it again. The new copy replaces the old one within a few seconds.

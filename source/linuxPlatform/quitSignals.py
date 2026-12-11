@@ -10,7 +10,17 @@ runs them any more, and from then on a second quit signal ends the process at on
 import ctypes
 import signal
 
-from gi.repository import GLib, GLibUnix
+import gi
+from gi.repository import GLib
+
+try:
+	gi.require_version("GLibUnix", "2.0")
+	from gi.repository import GLibUnix
+except (ImportError, ValueError):
+	_addSignal = GLib.unix_signal_add
+else:
+	# Older PyGObject exposes the introspected function without the short alias.
+	_addSignal = getattr(GLibUnix, "signal_add", None) or GLibUnix.signal_add_full
 
 _quitSignals = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 #: The signals this process exits on.
@@ -45,7 +55,7 @@ def install() -> None:
 		# and a program is expected to leave them so. Nothing ignores SIGTERM to keep NVDA alive.
 		if signalNumber != signal.SIGTERM and signal.getsignal(signalNumber) == signal.SIG_IGN:
 			continue
-		GLibUnix.signal_add(GLib.PRIORITY_HIGH, signalNumber, _onQuitSignal, signalNumber)
+		_addSignal(GLib.PRIORITY_HIGH, signalNumber, _onQuitSignal, signalNumber)
 		_handled.append(signalNumber)
 
 

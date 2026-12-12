@@ -356,14 +356,17 @@ def main() -> NoReturn:
 
 	if NVDAState._forceSecureModeEnabled():
 		appArgs.secure = True
+	tempGreeterConfigDir: str | None = None
 	if isRunningOnSecureDesktop():
 		if not NVDAState._serviceDebugEnabled():
 			appArgs.secure = True
 		appArgs.changeScreenReaderFlag = False
 		appArgs.minimal = True
-		# nvda.pyw gives the installed copy's systemConfig directory here, which holds the settings
-		# copied for the sign-in screen. Linux has nothing of the kind, so the copy on the login screen
-		# uses, and creates, its own user's configuration directory, and starts from upstream's defaults.
+		if not appArgs.configPath:
+			greeterDir, isTemp = xdg.greeterConfigDir()
+			appArgs.configPath = greeterDir
+			if isTemp:
+				tempGreeterConfigDir = greeterDir
 	# Also only once the locks are held, as the copy being replaced could still have been writing the
 	# add-on store's cache. Secure mode writes nothing, and a directory given with -c keeps its caches.
 	if not appArgs.secure and xdg.isDefaultConfigDir(appArgs.configPath or xdg.userConfigDir()):
@@ -435,6 +438,10 @@ def main() -> NoReturn:
 	systemdNotify.stop()
 	sessionClient.stop()
 	idleInhibitor.stop()
+	if tempGreeterConfigDir is not None:
+		import shutil
+
+		shutil.rmtree(tempGreeterConfigDir, ignore_errors=True)
 	# The copy a restart started sends SIGTERM as it takes over, and as the interpreter finalises it puts
 	# the handler's signals back to their default action, so that a copy slower to finalise than the new
 	# one to start was ended by the signal instead of exiting cleanly. It is leaving anyway, and the new

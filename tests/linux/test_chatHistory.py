@@ -141,8 +141,12 @@ CHAT = """
 	spoken = []
 	ui.message = lambda text, *args, **kwargs: spoken.append(text)
 	NOTICE = {"weight": "300", "size": "8", "fg-color": "34952,34952,34952"}
-	# A notice's font as GAIL would write it in a Polish session, its scale with a decimal comma.
-	POLISH_NOTICE = {"weight": "300", "scale": "0,833333"}
+	# A sender's name, a message's timestamp (Pidgin's FONT SIZE="2") and text a buddy wrote smaller or
+	# lighter.
+	NAME = {"weight": "700"}
+	STAMP = {"size": "8"}
+	SMALL = {"scale": "0,833333"}
+	LIGHT = {"weight": "300"}
 
 
 	def end(n):
@@ -164,6 +168,14 @@ CHAT = """
 	def appended(n, text, font=None):
 		texts[n.key] = texts.get(n.key, "") + text
 		fonts[n.key] = fonts.get(n.key, []) + [font] * len(text)
+
+
+	def written(n, *runs):
+		# One insertion at the history's end of runs of text, each in its font.
+		offset = end(n)
+		for text, font in runs:
+			appended(n, text, font)
+		return announced(n, offset, "".join(text for text, _font in runs))
 
 
 	def removed(n, offset, length):
@@ -238,11 +250,55 @@ CHAT = """
 	again = inserted(shown, end(shown), TYPING, NOTICE)
 	result["message and a new notice in one batch"] = pump(first, message, gone, again)
 
-	result["notice with a decimal comma"] = pump(inserted(behind, end(behind), "\\nBasia pisze…", POLISH_NOTICE))
+	# A notice that came and went again in one batch, its blank one in its place by the time it is handled:
+	# its text is no longer there, and it is no message.
+	clock[0] += 1
+	notice = end(shown) - len(TYPING)
+	result["pause after a message"] = pump(
+		removed(shown, notice, len(TYPING)), inserted(shown, notice, BLANK, NOTICE)
+	)
+	clock[0] += 1
+	result["a notice come and gone in one batch"] = pump(
+		removed(shown, notice, len(BLANK)),
+		inserted(shown, notice, TYPING, NOTICE),
+		removed(shown, notice, len(TYPING)),
+		inserted(shown, notice, BLANK, NOTICE),
+	)
+	clock[0] += 1
+	result["typing after a notice come and gone"] = pump(
+		removed(shown, notice, len(BLANK)), inserted(shown, notice, TYPING, NOTICE)
+	)
+
+	# A message and the notice after it in one insertion, the notice written over by a blank one in the same
+	# batch: the message is still there, the notice is not.
+	clock[0] += 1
+	removing = removed(shown, notice, len(TYPING))
+	appended(shown, "\\nTomek: znowu")
+	appended(shown, TYPING, NOTICE)
+	joined = announced(shown, notice, "\\nTomek: znowu" + TYPING)
+	notice = end(shown) - len(TYPING)
+	result["message whose notice was written over in the same batch"] = pump(
+		removing, joined, removed(shown, notice, len(TYPING)), inserted(shown, notice, BLANK, NOTICE)
+	)
+
+	# Text a buddy wrote smaller or lighter, after their name, is a message all the same.
+	result["small text"] = pump(written(shown, ("\\n", None), ("Tomek:", NAME), (" drobnym drukiem", SMALL)))
+	result["light text"] = pump(written(shown, ("\\n", None), ("Tomek:", NAME), (" po cichu", LIGHT)))
+
+	# Timestamps turned on in conversations: each message begins with a smaller one.
+	clock[0] += 1
+	result["message with a timestamp"] = pump(
+		written(shown, ("\\n", None), ("(12:00:00) ", STAMP), ("Tomek:", NAME), (" Hej", None))
+	)
+	result["message with a timestamp and a notice in one insertion"] = pump(
+		written(shown, ("\\n", None), ("(12:00:01) ", STAMP), ("Tomek:", NAME), (" hi", None), (TYPING, NOTICE))
+	)
+
+	result["notice behind"] = pump(inserted(behind, end(behind), "\\nBasia pisze…", NOTICE))
 	clock[0] += 1
 	result["the same notice a second later"] = pump(
 		removed(behind, end(behind) - len("\\nBasia pisze…"), len("\\nBasia pisze…")),
-		inserted(behind, end(behind), "\\nBasia pisze…", POLISH_NOTICE),
+		inserted(behind, end(behind), "\\nBasia pisze…", NOTICE),
 	)
 
 	config.conf["presentation"]["reportDynamicContentChanges"] = False
@@ -259,9 +315,10 @@ def test_messagesAndTypingInPidgin(tmp_path: Path) -> None:
 	"""Each message in its sender's words, the user's own and one in a tab behind among them, and nothing
 	typed into the entry nor written into the debug window; the typing notice when it comes, again only
 	ten seconds later or after a message, and not the blank one; a message and the notice after it, joined
-	into one insertion or in one batch; a notice whose scale has a decimal comma; nothing with dynamic
-	content off, nor from Pidgin in the background, nor from an application whose app module does not ask;
-	and nothing of a message logged."""
+	into one insertion or in one batch; no notice that was gone by the time it was handled, alone or after a
+	message in one insertion with it, which is still spoken; text a buddy wrote smaller or lighter, and a
+	message's timestamp, as part of the message; nothing with dynamic content off, nor from Pidgin in the
+	background, nor from an application whose app module does not ask; and nothing of a message logged."""
 	done = harness.runChild(tmp_path, CHAT, prepare="config", timeout=120, recordLevel=0)
 	done.assertClean()
 	assert done.value == {
@@ -279,13 +336,32 @@ def test_messagesAndTypingInPidgin(tmp_path: Path) -> None:
 		"typing after a message": ["Tomek pisze…"],
 		"message and notice in one insertion": ["Tomek: hi", "Tomek pisze…"],
 		"message and a new notice in one batch": ["Tomek: Jeszcze", "Tomek pisze…"],
-		"notice with a decimal comma": ["Basia pisze…"],
+		"pause after a message": [],
+		"a notice come and gone in one batch": [],
+		"typing after a notice come and gone": [],
+		"message whose notice was written over in the same batch": ["Tomek: znowu"],
+		"small text": ["Tomek: drobnym drukiem"],
+		"light text": ["Tomek: po cichu"],
+		"message with a timestamp": ["(12:00:00) Tomek: Hej"],
+		"message with a timestamp and a notice in one insertion": ["(12:00:01) Tomek: hi", "Tomek pisze…"],
+		"notice behind": ["Basia pisze…"],
 		"the same notice a second later": [],
 		"dynamic content off": [],
 		"Pidgin in the background": [],
 		"an application that does not ask": [],
 	}, done.value
-	for text in ("Cześć", "Dobrze", "Jesteś", "super", "Halo", "Jeszcze", "presence"):
+	for text in (
+		"Cześć",
+		"Dobrze",
+		"Jesteś",
+		"super",
+		"Halo",
+		"Jeszcze",
+		"presence",
+		"znowu",
+		"drobnym",
+		"Hej",
+	):
 		assert not any(text in record for record in done.logRecords), done.logRecords
 
 

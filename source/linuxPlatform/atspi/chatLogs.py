@@ -10,14 +10,18 @@ Pidgin's other read-only views, its debug window and log viewer among them, are 
 GTK 2's GAIL, gives one insertion for each message, its sender first ("\\nBuddy: text"), in the
 conversation shown and in those in tabs behind it alike.
 
-Pidgin writes the typing notice ("\\nBuddy is typing…") into the same history, in a lighter and smaller
-font than any message, and while the buddy pauses puts a blank one in its place. GAIL joins insertions that
-follow one another into one, so a notice can come in the same insertion as the message before it; the
-font of the inserted text's end tells the notice, and where its run starts, the message before it. That is
-read as the insertion is handled, by when the history may have changed again: unless it still holds the
-text inserted, the insertion is taken as a message. A notice is spoken each time it comes back, at most
-once in TYPING_REPEAT_SECONDS for one conversation, until a message comes into it; the blank one is not
-spoken. Removals are not spoken either, the notice's among them.
+Pidgin writes the typing notice ("\\nBuddy is typing…") at the end of the same history, on a line of its
+own, in a lighter font than any message ("light 8.0", gtkimhtml.c's typing-notification-font), and while
+the buddy pauses puts a blank one in its place. A smaller font tells nothing: a message's timestamp is
+smaller, and so may be what a buddy writes. GAIL joins insertions that follow one another into one, so a
+notice can come in the same insertion as the message before it, and the blank one in the same insertion as
+the message after it; the font of the inserted text's end tells the notice, and where its run starts, the
+message before it. That is read as the insertion is handled, by when the history may have changed again,
+and only of what of the insertion it still holds where it was: Pidgin takes away nothing but a notice, a
+message is there for good, so the lines of it still there are the message, and a notice that went before
+the insertion was handled is not spoken. A notice is spoken each time it comes back, at most once in
+TYPING_REPEAT_SECONDS for one conversation, until a message comes into it; the blank one is not spoken.
+Removals are not spoken either, the notice's among them.
 
 An application's app module asks for this with its speakChatHistory attribute, as Orca's script for an
 application does; it is heard as reportDynamicContentChanges is (issue #155). What a message says is never
@@ -94,37 +98,49 @@ def _isHistory(node) -> bool:
 	return result
 
 
-def _number(value) -> float | None:
-	"""value as a number, which GAIL may write with the decimal comma of the program's locale."""
-	if value is None:
-		return None
-	try:
-		return float(value.replace(",", "."))
-	except ValueError:
-		return None
-
-
 def _isNoticeFont(attributes: dict[str, str]) -> bool:
-	"""Whether text with attributes is in a lighter or smaller font than a message, as a typing notice is,
-	as Orca's Chat.is_typing_status_changed_event tells one."""
-	weight = _number(attributes.get("weight"))
-	scale = _number(attributes.get("scale"))
-	return (weight is not None and weight < NORMAL_WEIGHT) or (scale is not None and scale < 1)
+	"""Whether text with attributes is in a lighter font than a message, as a typing notice is."""
+	try:
+		return int(attributes.get("weight", NORMAL_WEIGHT)) < NORMAL_WEIGHT
+	except ValueError:
+		return False
+
+
+def _startsLine(node, offset: int) -> bool:
+	"""Whether the text at offset in node begins a line, as a typing notice does, where light text a buddy
+	wrote comes after their name."""
+	return offset == 0 or "\n" in _client().text(node, offset - 1, offset + 1)
+
+
+def _stillThere(inserted: str, now: str) -> tuple[int, int]:
+	"""The lines of inserted that the history still holds where they were inserted, as their start and end
+	in it, now being the history's text from the insertion's offset: all of them while nothing has changed
+	since; those after a notice that was taken away, as the blank one that comes in one insertion with the
+	message after it is; or those before a notice that was written over. (0, 0) when none is."""
+	if now == inserted:
+		return 0, len(inserted)
+	lines = [index for index, character in enumerate(inserted) if character == "\n"]
+	after = next((index for index in lines if now.startswith(inserted[index:])), len(inserted))
+	before = next((index for index in reversed(lines) if now.startswith(inserted[:index])), 0)
+	if len(inserted) - after >= before:
+		return after, len(inserted)
+	return 0, before
 
 
 def _parts(node, offset: int, inserted: str) -> tuple[str, str]:
-	"""The message and the typing notice in the text inserted at offset: the notice is the run at its end
-	that is in a notice's font, and the message what comes before it."""
+	"""The message and the typing notice in the text inserted at offset, of what of it the history still
+	holds there: the notice is the run at its end that is in a notice's font and begins a line, and the
+	message what comes before it."""
 	c = _client()
-	end = offset + len(inserted)
-	if c.text(node, offset, end) != inserted:
-		# The history has changed since, so its fonts no longer tell what was inserted.
-		return inserted, ""
-	attributes, runStart, _runEnd = c.attributeRun(node, end - 1)
-	if not _isNoticeFont(attributes):
-		return inserted, ""
+	start, end = _stillThere(inserted, c.text(node, offset, offset + len(inserted)))
+	kept = inserted[start:end]
+	if not kept.strip():
+		return "", ""
+	attributes, runStart, _runEnd = c.attributeRun(node, offset + len(kept) - 1)
+	if not _isNoticeFont(attributes) or not _startsLine(node, runStart):
+		return kept, ""
 	split = max(runStart, offset) - offset
-	return inserted[:split], inserted[split:]
+	return kept[:split], kept[split:]
 
 
 def handle(obj, event) -> None:

@@ -86,7 +86,8 @@ def options(work: Path, *leftOut: str) -> list[str]:
 		and (value := os.environ.get(variable))
 		and (name != "espeak_library" or os.path.isabs(value))
 	]
-	return [f"-Dprebuilt_libraries={libraries}", *given]
+	# As a distribution names its interpreter, which the installed command then runs.
+	return [f"-Dprebuilt_libraries={libraries}", f"-Dpython={sys.executable}", *given]
 
 
 @dataclass
@@ -213,7 +214,7 @@ def test_launchersStartPythonOnTheInstalledProgram(installed: Installed):
 	assert lines[0] == "#!/bin/sh", text
 	match = re.fullmatch(r"exec '([^']+)' -I -B '([^']+)'(.*) \"\$@\"", lines[1])
 	assert match and len(lines) == 2, text
-	assert match[1] == "/usr/bin/python3", text
+	assert match[1] == sys.executable, text
 	assert match[2] == f"{PREFIX}/share/linda/linda.py", text
 	assert match[3] == "", text
 
@@ -260,11 +261,7 @@ def launcher(installed: Installed, name: str, directory: Path) -> list[str]:
 	"""The installed launcher, with its program's path moved into the DESTDIR."""
 	text = installed.path(f"{PREFIX}/bin/{name}").read_text(encoding="utf-8")
 	moved = directory / name
-	moved.write_text(
-		text.replace(f"'{PREFIX}/share/linda/", f"'{installed.destDir}{PREFIX}/share/linda/").replace(
-			"'/usr/bin/python3'", f"'{sys.executable}'"
-		)
-	)
+	moved.write_text(text.replace(f"'{PREFIX}/share/linda/", f"'{installed.destDir}{PREFIX}/share/linda/"))
 	return ["sh", str(moved)]
 
 
@@ -397,6 +394,11 @@ def test_systemEspeakIsTheLibraryBySonameAndItsOwnData(tmp_path: Path):
 		("espeak_library", "/nonexistent/libespeak-ng.so.1", "-Despeak_library names /nonexistent"),
 		("openevv_driver", "/nonexistent", "-Dopenevv_driver names /nonexistent, which holds no openevv.py"),
 		("icu_lib_dir", "/nonexistent", "/nonexistent holds no libicuuc.so."),
+		(
+			"python",
+			"/nonexistent/python3",
+			"-Dpython names /nonexistent/python3, which is not a Python interpreter",
+		),
 	],
 )
 def test_configureNamesWhatIsMissing(tmp_path: Path, option: str, value: str, message: str):

@@ -24,7 +24,18 @@ libraries = ['libnvdaVbuf.so', 'libpwsink.so', 'libbre_vbuf.so']
 helper = 'linda-keyd'
 
 if get_option('program')
-  python = pymod.find_installation('python3')
+  # The interpreter the build runs and probes is the one the installed command starts, so that the
+  # modules found here are the ones Linda imports.
+  python_name = get_option('python')
+  # Meson stops with an OSError on a path that is not there, before it can say which option was wrong.
+  if python_name.contains('/') and not fs.is_file(python_name)
+    error('-Dpython names @0@, which is not a Python interpreter'.format(python_name))
+  endif
+  python = pymod.find_installation(python_name == '' ? 'python3' : python_name, required: false)
+  if not python.found()
+    error(python_name == '' ? 'No python3 was found on PATH; name Python 3.13 with -Dpython'
+      : '-Dpython names @0@, which is not a Python interpreter'.format(python_name))
+  endif
   if not python.language_version().version_compare('>=3.13')
     error('Linda requires Python 3.13 or newer; @0@ is Python @1@'.format(
       python.full_path(), python.language_version(),
@@ -439,7 +450,7 @@ print("; ".join(missing))
   configure_file(
     input: 'linux/launcher.in',
     output: 'linda',
-    configuration: {'PYTHON': fs.read('linux/installed-python').strip(), 'APPDIR': appdir},
+    configuration: {'PYTHON': python.full_path(), 'APPDIR': appdir},
     install: true,
     install_dir: get_option('bindir'),
     install_mode: 'rwxr-xr-x',

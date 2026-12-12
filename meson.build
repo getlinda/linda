@@ -209,7 +209,11 @@ if get_option('program')
   # What it imports where it is there, and does without where it is not: pywayland reads the keymap a
   # Wayland compositor gives its clients, and without it a Wayland session's keys are read in the layout
   # the desktop's settings name.
-  optional_modules = ['pywayland']
+  optional_modules = {
+    'pywayland': 'in a Wayland session keys are read in the layout the desktop\'s settings name, not in the keymap the compositor compiled',
+    'brlapi': 'braille displays driven by BRLTTY are not available; BRLTTY\'s Python bindings must be built for this interpreter',
+    'libmathcat_py': 'math is not read with MathCAT; nix/mathcat.nix shows how to build MathCATForPython and its rules',
+  }
   module_probe = '''
 import importlib
 import sys
@@ -236,10 +240,12 @@ print("; ".join(missing))
   if probe.stdout().strip() != ''
     error('@0@ lacks @1@'.format(python.full_path(), probe.stdout().strip()))
   endif
-  optional_probe = run_command(python, '-c', module_probe, ' '.join(optional_modules), '', check: true)
-  if optional_probe.stdout().strip() != ''
-    warning('@0@ lacks @1@, so in a Wayland session keys are read in the layout the desktop\'s settings name, not in the keymap the compositor compiled'.format(python.full_path(), optional_probe.stdout().strip()))
-  endif
+  foreach name, without : optional_modules
+    optional_probe = run_command(python, '-c', module_probe, name, '', check: true)
+    if optional_probe.stdout().strip() != ''
+      warning('@0@ lacks @1@, so @2@'.format(python.full_path(), optional_probe.stdout().strip(), without))
+    endif
+  endforeach
 
   # NVDA's braille reads each table's language through louis.getTableInfo, which the Python bindings
   # have, with the lou_free* functions it calls, from liblouis 3.35.0.

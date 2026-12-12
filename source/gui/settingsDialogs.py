@@ -906,8 +906,10 @@ class GeneralSettingsPanel(SettingsPanel):
 		settingsSizerHelper.addItem(self.copySettingsButton)
 
 	def onCopySettings(self, evt):
+		import systemUtils
+
 		try:
-			config.setSystemConfigToCurrentConfig()
+			systemUtils.ExecAndPump(config.setSystemConfigToCurrentConfig)
 		except (OSError, PermissionError, RuntimeError) as e:
 			log.warning("Could not copy settings to system configuration", exc_info=True)
 			gui.messageBox(
@@ -940,8 +942,13 @@ class GeneralSettingsPanel(SettingsPanel):
 		if self.startAfterLogonCheckBox.IsEnabled():
 			config.setStartAfterLogon(self.startAfterLogonCheckBox.GetValue())
 		if self.startOnLogonScreenCheckBox.IsEnabled():
+			import systemUtils
+
 			try:
-				config.setStartOnLogonScreen(self.startOnLogonScreenCheckBox.GetValue())
+				systemUtils.ExecAndPump(
+					config.setStartOnLogonScreen,
+					self.startOnLogonScreenCheckBox.GetValue(),
+				)
 			except (OSError, PermissionError, RuntimeError) as e:
 				log.warning("Could not change login screen autostart", exc_info=True)
 				gui.messageBox(

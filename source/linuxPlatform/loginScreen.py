@@ -229,7 +229,7 @@ def _runElevated(args: list[str]) -> None:
 		raise LoginScreenError("Administrator privileges are required, and pkexec is not installed.")
 	scriptPath = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "linda.py"))
 	cmd = [pkexec, sys.executable, "-I", scriptPath, APPLY_OPTION, *args]
-	result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+	result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
 	if result.returncode == 0:
 		return
 	if result.returncode in (126, 127):

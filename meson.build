@@ -241,9 +241,23 @@ print("; ".join(missing))
     warning('@0@ lacks @1@, so in a Wayland session keys are read in the layout the desktop\'s settings name, not in the keymap the compositor compiled'.format(python.full_path(), optional_probe.stdout().strip()))
   endif
 
+  # NVDA's braille reads each table's language through louis.getTableInfo, which the Python bindings
+  # have, with the lou_free* functions it calls, from liblouis 3.35.0.
+  louis_minimum = '3.35.0'
+  louis_probe = run_command(python, '-c', '''
+import louis
+
+print("ok" if hasattr(louis, "getTableInfo") and hasattr(louis.liblouis, "lou_freeTableInfo") else louis.version())
+''', check: true)
+  if louis_probe.stdout().strip() != 'ok'
+    error('@0@\'s louis module, for liblouis @1@, lacks getTableInfo, which braille needs; install liblouis @2@ or newer with the Python bindings of the same release'.format(
+      python.full_path(), louis_probe.stdout().strip(), louis_minimum,
+    ))
+  endif
+
   dependency('atspi-2')
   icu = dependency('icu-uc')
-  louis = dependency('liblouis')
+  louis = dependency('liblouis', version: '>=' + louis_minimum)
   msgfmt = find_program('msgfmt')
 
   # NVDA's CLDR dictionaries: copied from nvda-cldr's generated tree, as NVDA ships them, or generated

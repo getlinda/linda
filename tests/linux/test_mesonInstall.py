@@ -408,6 +408,24 @@ def test_configureNamesWhatIsMissing(tmp_path: Path, option: str, value: str, me
 	assert message in done.stdout, done.stdout[-3000:]
 
 
+def test_louisWithoutTableInfoIsNamedWithTheReleaseNeeded(tmp_path: Path):
+	"""Python bindings older than liblouis 3.35.0 have no getTableInfo, which every braille update calls."""
+	old = tmp_path / "old"
+	old.mkdir()
+	(old / "louis.py").write_text("liblouis = None\n\ndef version():\n\treturn '3.33.0'\n")
+	done = meson(
+		"setup",
+		str(tmp_path / "build"),
+		str(ROOT),
+		*options(tmp_path),
+		env={"PYTHONPATH": str(old)},
+		timeout=300,
+	)
+	assert done.returncode != 0
+	assert "louis module, for liblouis 3.33.0, lacks getTableInfo" in done.stdout, done.stdout[-3000:]
+	assert "liblouis 3.35.0 or newer" in done.stdout, done.stdout[-3000:]
+
+
 def test_noCldrDataNamesBothOptions(tmp_path: Path):
 	given = options(tmp_path, "cldr_data", "cldr_annotations")
 	done = meson(

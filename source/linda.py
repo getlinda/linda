@@ -29,6 +29,8 @@ TAKE_KEYBOARD_OPTION = "--take-keyboard"
 WINE_SETUP_OPTION = "--setup-wine"
 WINE_UNSETUP_OPTION = "--unsetup-wine"
 WINE_EXEC_OPTION = "--wine-exec"
+#: Internal option used with pkexec to apply login-screen changes as root.
+LOGIN_SCREEN_APPLY_OPTION = "--apply-login-screen"
 
 
 def _tell(message: str) -> None:
@@ -89,6 +91,15 @@ def _handOverToWineExec(arguments: list[str]) -> NoReturn:
 	from linuxPlatform.wine import setup
 
 	setup.execMain(arguments)
+
+
+def _handOverToLoginScreenApply(arguments: list[str]) -> NoReturn:
+	from linuxPlatform import bootstrap
+
+	bootstrap.install()
+	from linuxPlatform import loginScreen
+
+	sys.exit(loginScreen.main(arguments))
 
 
 _startupAddonHandlers: list[object] = []
@@ -174,6 +185,8 @@ def main() -> NoReturn:
 			sys.exit(2)
 		_handOverToOutsideOption(sys.argv[1])
 	cliArgs = sys.argv[1:]
+	if cliArgs and cliArgs[0] == LOGIN_SCREEN_APPLY_OPTION:
+		_handOverToLoginScreenApply(cliArgs[1:])
 	if WINE_EXEC_OPTION in cliArgs:
 		execIdx = cliArgs.index(WINE_EXEC_OPTION)
 		if "-h" not in cliArgs[:execIdx] and "--help" not in cliArgs[:execIdx]:

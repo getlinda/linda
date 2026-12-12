@@ -226,6 +226,13 @@ def setStartOnLogonScreen(enable: bool) -> None:
 	_setStartOnLogonScreen(enable)
 
 
+def setSystemConfigToCurrentConfig() -> None:
+	"""Replace the system-wide login screen configuration with safe files from the current config."""
+	from linuxPlatform import loginScreen
+
+	loginScreen.copyCurrentConfigToSystem()
+
+
 def _transformSpec(spec: ConfigObj):
 	"""To make the spec less verbose, transform the spec:
 	- Add default="default" to all featureFlag items. This is required so that the key can be read,

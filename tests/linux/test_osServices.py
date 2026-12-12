@@ -751,22 +751,22 @@ def test_loginScreenIsTheSecureDesktop(tmp_path):
 	assert done.value == [True, False]
 
 
-def test_unbuiltServicesFailLoudly(tmp_path):
+def test_setAutoStartOnLogonScreenCallsLoginScreen(tmp_path):
 	done = run(
 		tmp_path,
 		"""
 		import easeOfAccess
+		from linuxPlatform import loginScreen
 
-		try:
-			easeOfAccess.setAutoStart(easeOfAccess.AutoStartContext.ON_LOGON_SCREEN, True)
-			result = "returned"
-		except NotImplementedError as e:
-			result = type(e).__name__
+		calls = []
+		loginScreen.setEnabled = lambda enable, root="/": calls.append(enable)
+		easeOfAccess.setAutoStart(easeOfAccess.AutoStartContext.ON_LOGON_SCREEN, True)
+		easeOfAccess.setAutoStart(easeOfAccess.AutoStartContext.ON_LOGON_SCREEN, False)
+		result = calls
 		""",
 	)
-	done.assertClean(ignoring={"noLinuxImplementation"})
-	assert done.value == "NoLinuxImplementation"
-	assert done.noLinuxImplementation == ["easeOfAccess.setAutoStart(ON_LOGON_SCREEN)"]
+	done.assertClean()
+	assert done.value == [True, False]
 
 
 def test_sayAllStartsReadingFromTheCaret(tmp_path):

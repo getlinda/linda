@@ -31,7 +31,8 @@ use crate::device::{
 use crate::keys::{
     self, ABS_VOLUME, Assessment, CONSUMER_ABS, CONSUMER_BUTTONS, CONSUMER_RELS, Description,
     EV_ABS, EV_KEY, EV_LED, EV_MAX, EV_REL, EV_REP, EV_SYN, KEY_CNT, KEY_MAX, KeySet, LEDS,
-    SYN_REPORT, VOLUME_MAX, is_controller, is_controller_axis, is_virtual_key, rescale_volume,
+    POINTER_ABS, POINTER_ABS_MAX, SYN_REPORT, VOLUME_MAX, is_controller, is_controller_axis,
+    is_virtual_key, rescale_volume,
 };
 
 const DEV_INPUT: &str = "/dev/input";
@@ -618,8 +619,11 @@ impl Devices for Evdev {
         for (op, code) in virtual_bits() {
             ioctl_value(fd, op, code.into())?;
         }
-        for code in CONSUMER_ABS {
-            let setup = virtual_axis(code);
+        for setup in CONSUMER_ABS
+            .into_iter()
+            .map(virtual_axis)
+            .chain(POINTER_ABS.into_iter().map(pointer_axis))
+        {
             // SAFETY: the request reads one uinput_abs_setup, which this is.
             if unsafe {
                 libc::ioctl(
@@ -730,6 +734,22 @@ fn virtual_bits() -> Vec<(Opcode, u16)> {
             .map(|c| (UI_SET_KEYBIT, c)),
     );
     bits.extend(CONSUMER_RELS.into_iter().map(|c| (UI_SET_RELBIT, c)));
+    bits.extend(
+        [keys::REL_X, keys::REL_Y, keys::REL_WHEEL, keys::REL_HWHEEL]
+            .into_iter()
+            .map(|c| (UI_SET_RELBIT, c)),
+    );
+    bits.extend(
+        [
+            keys::BTN_LEFT,
+            keys::BTN_RIGHT,
+            keys::BTN_MIDDLE,
+            keys::BTN_SIDE,
+            keys::BTN_EXTRA,
+        ]
+        .into_iter()
+        .map(|c| (UI_SET_KEYBIT, c)),
+    );
     bits.extend(LEDS.into_iter().map(|l| (UI_SET_LEDBIT, l)));
     bits
 }
@@ -744,6 +764,16 @@ fn virtual_axis(code: u16) -> libc::uinput_abs_setup {
     let mut setup: libc::uinput_abs_setup = unsafe { std::mem::zeroed() };
     setup.code = code;
     setup.absinfo.maximum = VOLUME_MAX;
+    setup
+}
+
+/// The virtual device's absolute pointer axis `code`, 0 to POINTER_ABS_MAX (see
+/// [`keys::POINTER_ABS`]).
+fn pointer_axis(code: u16) -> libc::uinput_abs_setup {
+    // SAFETY: uinput_abs_setup is plain data, for which zero is a valid value.
+    let mut setup: libc::uinput_abs_setup = unsafe { std::mem::zeroed() };
+    setup.code = code;
+    setup.absinfo.maximum = POINTER_ABS_MAX;
     setup
 }
 
@@ -1100,7 +1130,7 @@ mod tests {
     }
 
     #[test]
-    fn the_virtual_keyboard_has_the_consumer_controls_it_passes_on() {
+    fn the_virtual_device_has_keyboard_consumer_and_relative_pointer_controls() {
         let bits = virtual_bits();
         let has = |op: Opcode, code: u16| bits.contains(&(op, code));
         for t in [EV_KEY, EV_REL, EV_ABS, EV_LED, EV_REP] {
@@ -1113,16 +1143,28 @@ mod tests {
         for code in CONSUMER_RELS {
             assert!(has(UI_SET_RELBIT, code), "{code:#x}");
         }
-        // Nothing that would make it a pointer, a joystick or a tablet pad: no other axis, and of
-        // the buttons only those of consumer controls.
+        for code in [keys::REL_X, keys::REL_Y, keys::REL_WHEEL, keys::REL_HWHEEL] {
+            assert!(has(UI_SET_RELBIT, code), "{code:#x}");
+        }
+        for code in [
+            keys::BTN_LEFT,
+            keys::BTN_RIGHT,
+            keys::BTN_MIDDLE,
+            keys::BTN_SIDE,
+            keys::BTN_EXTRA,
+        ] {
+            assert!(has(UI_SET_KEYBIT, code), "{code:#x}");
+        }
         assert_eq!(
             bits.iter().filter(|(op, _)| *op == UI_SET_RELBIT).count(),
-            CONSUMER_RELS.len()
+            CONSUMER_RELS.len() + 4
         );
         for (op, code) in &bits {
             if *op == UI_SET_KEYBIT {
                 assert!(
-                    is_virtual_key(*code) || CONSUMER_BUTTONS.contains(code),
+                    is_virtual_key(*code)
+                        || CONSUMER_BUTTONS.contains(code)
+                        || (keys::BTN_LEFT..=keys::BTN_EXTRA).contains(code),
                     "{code:#x}"
                 );
             }
@@ -1133,6 +1175,14 @@ mod tests {
             (ABS_VOLUME, 0, VOLUME_MAX)
         );
         assert_eq!(CONSUMER_ABS, [ABS_VOLUME]);
+        for code in POINTER_ABS {
+            let axis = pointer_axis(code);
+            assert_eq!(
+                (axis.code, axis.absinfo.minimum, axis.absinfo.maximum),
+                (code, 0, POINTER_ABS_MAX)
+            );
+        }
+        assert_eq!(POINTER_ABS, [keys::ABS_X, keys::ABS_Y]);
     }
 
     #[test]

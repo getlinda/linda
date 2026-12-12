@@ -298,6 +298,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:numpadDivide", "kb(laptop):NVDA+["),
 	)
 	def script_leftMouseClick(self, gesture):
+		from linuxPlatform import pointer
+
+		if not pointer.canInject():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		# Translators: Reported when left mouse button is clicked.
 		ui.message(_("Left click"))
 		mouseHandler.executeMouseEvent(winUser.MOUSEEVENTF_LEFTDOWN, 0, 0)
@@ -310,6 +315,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:numpadMultiply", "kb(laptop):NVDA+]"),
 	)
 	def script_rightMouseClick(self, gesture):
+		from linuxPlatform import pointer
+
+		if not pointer.canInject():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		# Translators: Reported when right mouse button is clicked.
 		ui.message(_("Right click"))
 		mouseHandler.executeMouseEvent(winUser.MOUSEEVENTF_RIGHTDOWN, 0, 0)
@@ -322,6 +332,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:shift+numpadDivide", "kb(laptop):NVDA+control+["),
 	)
 	def script_toggleLeftMouseButton(self, gesture):
+		from linuxPlatform import pointer
+
+		if not pointer.canInject():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		if mouseHandler.isLeftMouseButtonLocked():
 			mouseHandler.unlockLeftMouseButton()
 		else:
@@ -334,6 +349,11 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:shift+numpadMultiply", "kb(laptop):NVDA+control+]"),
 	)
 	def script_toggleRightMouseButton(self, gesture):
+		from linuxPlatform import pointer
+
+		if not pointer.canInject():
+			ui.message(_("Not available in this Wayland session."))
+			return
 		if mouseHandler.isRightMouseButtonLocked():
 			mouseHandler.unlockRightMouseButton()
 		else:
@@ -1358,9 +1378,10 @@ class GlobalCommands(ScriptableObject):
 		):
 			x = reviewPositionStartPoint.x
 			y = reviewPositionStartPoint.y
+			target = reviewPosition.obj
 
 		else:
-			navigatorObject = api.getNavigatorObject()
+			navigatorObject = target = api.getNavigatorObject()
 			# This script is available on the lock screen via getSafeScripts, as such
 			# ensure the navigatorObject does not contain secure information
 			# before navigating to this object
@@ -1378,8 +1399,85 @@ class GlobalCommands(ScriptableObject):
 			x = left + (width // 2)
 			y = top + (height // 2)
 
-		winUser.setCursorPos(x, y)
-		mouseHandler.executeMouseMoveEvent(x, y)
+		self._moveMouseTo(target, x, y)
+
+	def _moveMouseTo(self, obj, x: int, y: int) -> None:
+		"""Move the pointer to (x, y) in obj's positions, which are its window's in a Wayland session."""
+		from linuxPlatform import NoLinuxImplementation, displayServer, pointer
+
+		if not pointer.canMoveToObjects():
+			# Translators: Reported when the mouse pointer cannot be moved in a Wayland session.
+			ui.message(_("Not available in this Wayland session."))
+			return
+		try:
+			pointer.moveToObjectPoint(obj, x, y)
+		except NoLinuxImplementation:
+			if displayServer.compositor() != "gnome":
+				# Translators: Reported when the compositor does not tell where an object's window is.
+				ui.message(_("Cannot find where this window is on the screen"))
+				return
+			from linuxPlatform import gnomeExtension
+
+			status = gnomeExtension.ensure()
+			if status is gnomeExtension.Status.READY:
+				try:
+					pointer.moveToObjectPoint(obj, x, y)
+				except NoLinuxImplementation:
+					# Translators: Reported when the compositor does not tell where an object's window is.
+					ui.message(_("Cannot find where this window is on the screen"))
+					return
+			else:
+				ui.message(
+					{
+						# Translators: Reported when Linda has installed its GNOME Shell extension, which
+						# it needs to move the mouse pointer and which GNOME loads only at sign-in.
+						gnomeExtension.Status.INSTALLED: _(
+							"Linda installed its GNOME Shell extension. Log out and back in, then try again.",
+						),
+						# Translators: Reported when Linda's GNOME Shell extension is installed but off.
+						gnomeExtension.Status.OFF: _(
+							"Linda's GNOME Shell extension is off. Turn it on in the Extensions app.",
+						),
+						# Translators: Reported when Linda's GNOME Shell extension cannot be found.
+						gnomeExtension.Status.MISSING: _("Linda's GNOME Shell extension is not installed."),
+					}[status],
+				)
+				return
+		if displayServer.isWayland():
+			# The desktop finds no object at a point of the layout, every position being a window's.
+			api.setMouseObject(obj)
+		else:
+			mouseHandler.executeMouseMoveEvent(x, y)
+
+	@script(
+		# Translators: Input help mode message for move mouse to focus command.
+		description=_("Moves the mouse pointer to the focused object, at its caret if it has one"),
+		category=SCRCAT_MOUSE,
+		gestures=("kb:NVDA+control+numpadDivide", "kb(laptop):NVDA+control+shift+m"),
+	)
+	def script_moveMouseToFocus(self, gesture: inputCore.InputGesture):
+		focus = api.getFocusObject()
+		if objectBelowLockScreenAndWindowsIsLocked(focus):
+			ui.message(gui.blockAction.Context.WINDOWS_LOCKED.translatedMessage)
+			return
+		point = None
+		try:
+			caret = focus.makeTextInfo(textInfos.POSITION_CARET)
+			point = caret.pointAtStart
+		except (NotImplementedError, LookupError, RuntimeError):
+			pass
+		if point is not None:
+			x, y = point.x, point.y
+		else:
+			try:
+				(left, top, width, height) = focus.location
+			except:  # noqa: E722
+				# Translators: Reported when the object has no location for the mouse to move to it.
+				ui.message(_("Object has no location"))
+				return
+			x = left + (width // 2)
+			y = top + (height // 2)
+		self._moveMouseTo(focus, x, y)
 
 	@script(
 		description=_(
@@ -5257,15 +5355,16 @@ platformFeatures.hideUnsupportedScripts(
 		"toggleScreenCurtain": Feature.SCREEN_CURTAIN,
 		"reportScreenCurtainState": Feature.SCREEN_CURTAIN,
 		"activateVisionSettingsDialog": Feature.VISUAL_HIGHLIGHT,
-		"leftMouseClick": Feature.POINTER,
-		"rightMouseClick": Feature.POINTER,
-		"toggleLeftMouseButton": Feature.POINTER,
-		"toggleRightMouseButton": Feature.POINTER,
-		"mouseScrollUp": Feature.POINTER,
-		"mouseScrollDown": Feature.POINTER,
-		"mouseScrollLeft": Feature.POINTER,
-		"mouseScrollRight": Feature.POINTER,
-		"moveMouseToNavigatorObject": Feature.POINTER,
+		"leftMouseClick": Feature.MOUSE_INJECTION,
+		"rightMouseClick": Feature.MOUSE_INJECTION,
+		"toggleLeftMouseButton": Feature.MOUSE_INJECTION,
+		"toggleRightMouseButton": Feature.MOUSE_INJECTION,
+		"mouseScrollUp": Feature.MOUSE_INJECTION,
+		"mouseScrollDown": Feature.MOUSE_INJECTION,
+		"mouseScrollLeft": Feature.MOUSE_INJECTION,
+		"mouseScrollRight": Feature.MOUSE_INJECTION,
+		"moveMouseToNavigatorObject": Feature.MOUSE_INJECTION,
+		"moveMouseToFocus": Feature.MOUSE_INJECTION,
 		"moveNavigatorObjectToMouse": Feature.POINTER,
 		"toggleMouseTracking": Feature.MOUSE_TRACKING,
 		"toggleMouseAudioCoordinates": Feature.MOUSE_TRACKING,
@@ -5273,7 +5372,7 @@ platformFeatures.hideUnsupportedScripts(
 	},
 	# A key a person knows for one of these says why nothing happens, rather than reaching the program:
 	# numpad slash would type a slash.
-	keepGestures={Feature.POINTER, Feature.MOUSE_TRACKING, Feature.SCREEN_CURTAIN},
+	keepGestures={Feature.POINTER, Feature.MOUSE_INJECTION, Feature.MOUSE_TRACKING, Feature.SCREEN_CURTAIN},
 )
 
 #: The single global commands instance.

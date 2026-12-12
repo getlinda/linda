@@ -855,7 +855,7 @@ class AtSpiBuffer(VirtualBuffer):
 
 	def _activateNVDAObject(self, obj, *, _retried: bool = False):
 		self._pendingActivateRetry = None
-		canClick = pointer.isAvailable()
+		canClick = pointer.canMoveToAbsolute()
 		desktop = api.getDesktopObject()
 		cur = obj
 		tried = bool(cur and cur != self.rootNVDAObject and cur != desktop)
@@ -894,10 +894,11 @@ class AtSpiBuffer(VirtualBuffer):
 				browseMode._sayCannotClick()
 				return
 			log.debugWarning("Clicking with mouse")
-			oldX, oldY = winUser.getCursorPos()
+			oldPosition = winUser.getCursorPos() if pointer.isAvailable() else None
 			winUser.setCursorPos(*location.center)
 			mouseHandler.doPrimaryClick()
-			winUser.setCursorPos(oldX, oldY)
+			if oldPosition is not None:
+				winUser.setCursorPos(*oldPosition)
 			activated = True
 			break
 		else:

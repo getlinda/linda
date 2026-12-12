@@ -15,7 +15,7 @@ PROTOCOL_VERSION = 1
 #: The largest message either side sends.
 MAX_MESSAGE = 256
 
-HELLO, START, STOP, VERDICT, HEARTBEAT, TYPE, LATE_PASS, SET_CONTROLLER = range(0x01, 0x09)
+HELLO, START, STOP, VERDICT, HEARTBEAT, TYPE, LATE_PASS, SET_CONTROLLER, MOUSE = range(0x01, 0x0A)
 (
 	WELCOME,
 	GOODBYE,
@@ -43,6 +43,7 @@ _LOCKS = struct.Struct("<BH")
 _TYPE = struct.Struct("<BIHBB")
 _LATE_PASS = struct.Struct("<BQQ")
 _SET_CONTROLLER = struct.Struct("<BBB")
+_MOUSE = struct.Struct("<BHHI")
 _TYPED = struct.Struct("<BIQB")
 _VIRTUAL = struct.Struct("<BB")
 _CONTROLLER_INPUT = struct.Struct("<BB")
@@ -50,9 +51,18 @@ _CONTROLLER_INPUT = struct.Struct("<BB")
 KEY_RELEASE, KEY_PRESS, KEY_REPEAT = 0, 1, 2
 #: HELLO's and WELCOME's features: TYPE and TYPED; VERDICT may hold a press for longer, up to
 #: VERDICT_WAIT_TIMEOUT; LATE_PASS; VIRTUAL; SET_CONTROLLER and CONTROLLER_INPUT. The helper grants
-#: all five, and each one's messages are malformed until WELCOME grants it.
-FEATURE_TYPING, FEATURE_WAIT, FEATURE_LATE_PASS, FEATURE_VIRTUAL_SEEN, FEATURE_CONTROLLER = 1, 2, 4, 8, 16
+#: all six, and each one's messages are malformed until WELCOME grants it.
+FEATURE_TYPING, FEATURE_WAIT, FEATURE_LATE_PASS, FEATURE_VIRTUAL_SEEN, FEATURE_CONTROLLER, FEATURE_MOUSE = (
+	1,
+	2,
+	4,
+	8,
+	16,
+	32,
+)
 CONTROLLER_OFF, CONTROLLER_BUTTONS, CONTROLLER_BUTTONS_AND_STICKS = 0, 1, 2
+#: The largest value of the helper's absolute pointer axes, ABS_X and ABS_Y, whose least is 0.
+POINTER_ABS_MAX = 65535
 CONTROLLER_KIND_BUTTON, CONTROLLER_KIND_AXIS = 1, 2
 #: The value of VERDICT that holds a press longer, with FEATURE_WAIT.
 VERDICT_WAIT = 2
@@ -344,6 +354,22 @@ def setController(mode: int, deadzone: int = 25) -> bytes:
 	"""SET_CONTROLLER, once WELCOME has granted FEATURE_CONTROLLER: configure game controller
 	speech interruption mode (CONTROLLER_*) and analog stick dead zone percentage (0 to 95)."""
 	return _SET_CONTROLLER.pack(SET_CONTROLLER, mode, deadzone)
+
+
+def mouseEvent(kind: int, code: int, value: int) -> bytes:
+	"""A pointer event through the helper's authorized uinput device: a button (EV_KEY), relative
+	motion or a wheel (EV_REL), or an absolute position on ABS_X or ABS_Y, 0 to POINTER_ABS_MAX, which
+	the compositor maps onto the box around all its outputs."""
+	if kind == 1 and code not in range(272, 277):
+		raise ValueError("unsupported pointer button")
+	if kind == 2 and code not in (0, 1, 6, 8):
+		raise ValueError("unsupported relative pointer axis")
+	if kind == 3:
+		if code not in (0, 1) or not 0 <= value <= POINTER_ABS_MAX:
+			raise ValueError("invalid absolute pointer position")
+	elif kind not in (1, 2) or (kind == 1 and value not in (0, 1)) or abs(value) > 32767:
+		raise ValueError("invalid pointer event")
+	return _MOUSE.pack(MOUSE, kind, code, value & 0xFFFFFFFF)
 
 
 def connect(path: str, timeout: float, features: int = FEATURE_WAIT) -> tuple[socket.socket, Welcome]:

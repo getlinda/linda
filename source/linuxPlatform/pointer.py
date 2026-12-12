@@ -76,6 +76,58 @@ def isAvailable() -> bool:
 	return displayServer.kind() == "x11"
 
 
+def canInject() -> bool:
+	"""Whether Linda can move the pointer and send mouse input in this session."""
+	if isAvailable():
+		return True
+	from linuxPlatform import waylandMouse
+
+	return waylandMouse.canInject()
+
+
+def canMoveToAbsolute() -> bool:
+	"""Whether the session has a reliable screen-coordinate pointer positioning API."""
+	return isAvailable()
+
+
+def canMoveToObjects() -> bool:
+	"""Whether moveToObjectPoint can place the pointer on an object: on X, and in a Wayland session
+	where linda-keyd serves it and the compositor tells where its windows are."""
+	if isAvailable():
+		return True
+	if not displayServer.isWayland():
+		return False
+	from linuxPlatform import waylandMouse
+
+	return waylandMouse.canMoveTo()
+
+
+def moveToObjectPoint(obj, x: int, y: int) -> None:
+	"""Place the pointer at (x, y) in the space obj's positions are in: the screen's on X, and in a
+	Wayland session the top-level window's obj is in, whose place the compositor is asked."""
+	if not displayServer.isWayland():
+		moveTo(x, y)
+		return
+	from linuxPlatform import waylandMouse
+	from linuxPlatform.atspi import client as atspiClient
+	from linuxPlatform.atspi.client import NodeGone
+
+	node = getattr(obj, "node", None)
+	pid = getattr(obj, "processID", None)
+	if node is None or not pid:
+		raise NoLinuxImplementation("the mouse pointer", "the object is in no window Linda can place")
+	title = own = None
+	try:
+		window = atspiClient.client.topLevel(node)
+		if window is not None:
+			title = atspiClient.client.name(window)
+			extents = atspiClient.client.extents(window)
+			own = tuple(extents) if extents else None
+	except NodeGone:
+		pass
+	waylandMouse.moveToWindowPoint(pid, title, x, y, own)
+
+
 def _connection():
 	"""The connection events are sent on, opened at first use; call with _lock held."""
 	global _display
@@ -130,6 +182,10 @@ def _button(connection, button: int, down: bool) -> None:
 
 def mouseEvent(flags: int, dx: int, dy: int, data: int = 0, extraInfo: int = 0) -> None:
 	"""Do what user32.mouse_event does with these arguments, at the pointer on the X display."""
+	if displayServer.isWayland():
+		from linuxPlatform import waylandMouse
+
+		return waylandMouse.mouseEvent(flags, dx, dy, data)
 	from Xlib import X
 	from Xlib.ext import xtest
 
@@ -170,6 +226,10 @@ def mouseEvent(flags: int, dx: int, dy: int, data: int = 0, extraInfo: int = 0) 
 def moveTo(x: int, y: int) -> None:
 	"""Move the pointer to (x, y) on the screen, as SetPhysicalCursorPos does, and as a mouse moves it,
 	so that applications hear it come."""
+	if displayServer.isWayland():
+		from linuxPlatform import waylandMouse
+
+		return waylandMouse.moveTo(x, y)
 	from Xlib import X
 	from Xlib.ext import xtest
 
@@ -241,6 +301,10 @@ def keyState(vkCode: int) -> int:
 
 	NVDA asks to know whether it locked a button, which it cannot have done before it sent anything,
 	so until then the display is left alone: NVDA asks at exit too."""
+	if displayServer.isWayland():
+		from linuxPlatform import waylandMouse
+
+		return waylandMouse.keyState(vkCode)
 	if _display is None:
 		return 0
 	try:

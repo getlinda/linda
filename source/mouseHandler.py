@@ -11,6 +11,7 @@ import tones
 import winUser
 import queueHandler
 import api
+from linuxPlatform import NoLinuxImplementation
 from linuxPlatform import pointer as _linuxPointer
 from linuxPlatform import screenBitmap as _linuxScreenBitmap
 import speech
@@ -143,7 +144,14 @@ def executeMouseEvent(flags: int, x: int, y: int, data: int = 0) -> None:
 	:param data: Additional data depending on what flags are specified, default 0.
 	"""
 	with ignoreInjection():
-		winUser.mouse_event(flags, x, y, data, 0)
+		try:
+			winUser.mouse_event(flags, x, y, data, 0)
+		except NoLinuxImplementation:
+			from linuxPlatform import displayServer
+
+			if not displayServer.isWayland():
+				raise
+			ui.message(_("Not available in this Wayland session."))
 
 
 def getMouseRestrictedToScreens(x, y, displays):
@@ -221,7 +229,11 @@ def executeMouseMoveEvent(x, y):
 	oldMouseObject = api.getMouseObject()
 	mouseObject = desktopObject.objectFromPoint(x, y)
 
-	if config.conf["mouse"]["audioCoordinatesOnMouseMove"] and not oldMouseObject.sleepMode:
+	if (
+		_linuxPointer.isAvailable()
+		and config.conf["mouse"]["audioCoordinatesOnMouseMove"]
+		and not oldMouseObject.sleepMode
+	):
 		playAudioCoordinates(
 			x,
 			y,
@@ -295,6 +307,9 @@ def terminate():
 		unlockRightMouseButton()
 	scrBmpObj = None
 	_linuxPointer.stopWatching()
+	from linuxPlatform import waylandMouse
+
+	waylandMouse.close()
 	winInputHook.terminate()
 	_shapeTimer.Stop()
 	_shapeTimer = None

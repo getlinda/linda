@@ -18,8 +18,11 @@ from logHandler import log
 #: CLI option handled before startup for elevated login-screen changes via pkexec.
 APPLY_OPTION = "--apply-login-screen"
 
+_LIGHTDM_CONF_DROPIN = "etc/lightdm/lightdm.conf.d/50-linda.conf"
 _LIGHTDM_GTK_DROPIN = "etc/lightdm/lightdm-gtk-greeter.conf.d/50-linda.conf"
 _LIGHTDM_SLICK_CONF = "etc/lightdm/slick-greeter.conf"
+_GREETER_WRAPPER = "etc/linda/greeter-wrapper"
+_GREETER_ORCA_SHIM = "etc/linda/greeter-bin/orca"
 _GDM_DCONF_PROFILE = "etc/dconf/profile/gdm"
 _GDM_DCONF_DROPIN = "etc/dconf/db/gdm.d/50-linda"
 _SDDM_DROPIN = "etc/sddm.conf.d/50-linda-a11y.conf"
@@ -158,11 +161,30 @@ def _removeFile(path: str) -> None:
 
 def _configureLightdm(enable: bool, root: str) -> None:
 	gtkDropin = _rootPath(root, _LIGHTDM_GTK_DROPIN)
+	dmDropin = _rootPath(root, _LIGHTDM_CONF_DROPIN)
+	wrapper = _rootPath(root, _GREETER_WRAPPER)
+	orcaShim = _rootPath(root, _GREETER_ORCA_SHIM)
 	if enable:
 		cmd = _readerCommand()
 		_writeFile(gtkDropin, f"[greeter]\nreader={cmd}\na11y-states=+reader\n")
+		_writeFile(orcaShim, f'#!/bin/sh\nexec "{cmd}"\n', mode=0o755)
+		_writeFile(
+			wrapper,
+			"#!/bin/sh\n"
+			'PATH="/etc/linda/greeter-bin:$PATH"\n'
+			"export PATH\n"
+			"if [ -x /usr/lib/lightdm/lightdm-greeter-session ]; then\n"
+			'    exec /usr/lib/lightdm/lightdm-greeter-session "$@"\n'
+			"fi\n"
+			'exec "$@"\n',
+			mode=0o755,
+		)
+		_writeFile(dmDropin, "[Seat:*]\ngreeter-wrapper=/etc/linda/greeter-wrapper\n")
 	else:
 		_removeFile(gtkDropin)
+		_removeFile(dmDropin)
+		_removeFile(wrapper)
+		_removeFile(orcaShim)
 
 	slickConf = _rootPath(root, _LIGHTDM_SLICK_CONF)
 	if os.path.isfile(slickConf):

@@ -17,13 +17,22 @@ def test_detectAndConfigureLightdmGtk(tmp_path: Path) -> None:
 	loginScreen.setEnabled(True, root=str(tmp_path))
 	assert loginScreen.isEnabled(str(tmp_path))
 	dropin = tmp_path / "etc" / "lightdm" / "lightdm-gtk-greeter.conf.d" / "50-linda.conf"
+	dmDropin = tmp_path / "etc" / "lightdm" / "lightdm.conf.d" / "50-linda.conf"
+	wrapper = tmp_path / "etc" / "linda" / "greeter-wrapper"
+	orcaShim = tmp_path / "etc" / "linda" / "greeter-bin" / "orca"
 	text = dropin.read_text(encoding="utf-8")
 	assert "reader=" in text
 	assert "a11y-states=+reader" in text
+	assert "greeter-wrapper=/etc/linda/greeter-wrapper" in dmDropin.read_text(encoding="utf-8")
+	assert "/etc/linda/greeter-bin" in wrapper.read_text(encoding="utf-8")
+	assert "exec " in orcaShim.read_text(encoding="utf-8")
 
 	loginScreen.setEnabled(False, root=str(tmp_path))
 	assert not loginScreen.isEnabled(str(tmp_path))
 	assert not dropin.exists()
+	assert not dmDropin.exists()
+	assert not wrapper.exists()
+	assert not orcaShim.exists()
 
 
 def test_detectAndConfigureLightdmSlick(tmp_path: Path) -> None:

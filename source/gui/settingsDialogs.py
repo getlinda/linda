@@ -908,6 +908,22 @@ class GeneralSettingsPanel(SettingsPanel):
 	def onCopySettings(self, evt):
 		import systemUtils
 
+		confirm = gui.messageBox(
+			_(
+				# Translators: A confirmation message before copying user settings to the system
+				# configuration for use on the sign-in screen.
+				"This will copy your currently saved settings (speech, braille, keyboard, and"
+				" profiles) to the system configuration for the sign-in screen.\n"
+				"Add-ons and scratchpad files are excluded for security.\n\n"
+				"Do you want to continue?",
+			),
+			# Translators: The title of the confirmation dialog for copying settings.
+			_("Copy Settings"),
+			style=wx.YES_NO | wx.ICON_QUESTION,
+			parent=self,
+		)
+		if confirm != wx.YES:
+			return
 		try:
 			systemUtils.ExecAndPump(config.setSystemConfigToCurrentConfig)
 		except (OSError, PermissionError, RuntimeError) as e:

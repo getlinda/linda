@@ -20,8 +20,8 @@ import weakref
 
 from logHandler import log
 
+from . import chatLogs, liveRegions
 from . import client as _clientModule
-from . import liveRegions
 from .client import ROOT_PATH, AppHung, Client, Node, NodeGone
 
 #: What ATK's focus tracker sends, which GTK 3 called before it reported focus as a change of the focused
@@ -1385,6 +1385,7 @@ def terminate() -> None:
 	_roles.clear()
 	_names.clear()
 	liveRegions.forget()
+	chatLogs.forget()
 	_applicationNames.clear()
 	_topLevels.clear()
 	_underRoot.clear()
@@ -2994,6 +2995,7 @@ def pumpAll() -> None:
 			eventHandler.queueEvent(nvdaEvent, obj)
 		if eventType.startswith("object:text-changed:"):
 			_reportTextChange(obj, event)
+			chatLogs.handle(obj, event)
 	flushFocus()
 	if windowsChanged and not _foregroundActive:
 		# A window deactivated and none activated after it: marco can give the focus back to a window

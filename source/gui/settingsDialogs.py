@@ -878,6 +878,55 @@ class GeneralSettingsPanel(SettingsPanel):
 		settingsSizerHelper.addItem(self.startAfterLogonCheckBox)
 		self.bindHelpEvent("GeneralSettingsStartAfterLogOn", self.startAfterLogonCheckBox)
 
+		self.startOnLogonScreenCheckBox = wx.CheckBox(
+			self,
+			# Translators: The label for a setting in general settings to
+			# allow NVDA to come up on the login screen.
+			label=_("Use NVDA during sign-in (requires administrator privileges)"),
+		)
+		self.bindHelpEvent("GeneralSettingsStartOnLogOnScreen", self.startOnLogonScreenCheckBox)
+		self.startOnLogonScreenCheckBox.SetValue(config.getStartOnLogonScreen())
+		if globalVars.appArgs.secure:
+			self.startOnLogonScreenCheckBox.Disable()
+		settingsSizerHelper.addItem(self.startOnLogonScreenCheckBox)
+
+		self.copySettingsButton = wx.Button(
+			self,
+			label=_(
+				# Translators: The label for a button in general settings to copy
+				# current user settings to system settings for use on the sign-in screen.
+				"Use currently saved settings during sign-in and on secure screens"
+				" (requires administrator privileges)",
+			),
+		)
+		self.bindHelpEvent("GeneralSettingsCopySettings", self.copySettingsButton)
+		self.copySettingsButton.Bind(wx.EVT_BUTTON, self.onCopySettings)
+		if globalVars.appArgs.secure:
+			self.copySettingsButton.Disable()
+		settingsSizerHelper.addItem(self.copySettingsButton)
+
+	def onCopySettings(self, evt):
+		try:
+			config.setSystemConfigToCurrentConfig()
+		except (OSError, PermissionError, RuntimeError) as e:
+			log.warning("Could not copy settings to system configuration", exc_info=True)
+			gui.messageBox(
+				str(e),
+				# Translators: The title of an error dialog when copying settings fails.
+				_("Error Copying"),
+				style=wx.OK | wx.ICON_ERROR,
+				parent=self,
+			)
+			return
+		gui.messageBox(
+			# Translators: A message shown after user settings are copied to the system configuration.
+			_("Successfully copied your current user settings to the system configuration."),
+			# Translators: The title of a success dialog after copying user settings.
+			_("Success"),
+			style=wx.OK,
+			parent=self,
+		)
+
 	def onSave(self):
 		if (
 			not languageHandler.isLanguageForced()
@@ -890,6 +939,18 @@ class GeneralSettingsPanel(SettingsPanel):
 		config.conf["general"]["playStartAndExitSounds"] = self.playStartAndExitSoundsCheckBox.IsChecked()
 		if self.startAfterLogonCheckBox.IsEnabled():
 			config.setStartAfterLogon(self.startAfterLogonCheckBox.GetValue())
+		if self.startOnLogonScreenCheckBox.IsEnabled():
+			try:
+				config.setStartOnLogonScreen(self.startOnLogonScreenCheckBox.GetValue())
+			except (OSError, PermissionError, RuntimeError) as e:
+				log.warning("Could not change login screen autostart", exc_info=True)
+				gui.messageBox(
+					str(e),
+					# Translators: The title of a dialog when changing login screen settings fails.
+					_("Insufficient Privileges"),
+					style=wx.OK | wx.ICON_ERROR,
+					parent=self,
+				)
 
 	def postSave(self):
 		if self.oldLanguage != config.conf["general"]["language"]:

@@ -1008,7 +1008,16 @@ class GeneralSettingsPanel(SettingsPanel):
 						style=wx.OK | wx.ICON_INFORMATION,
 						parent=self,
 					)
-			except (OSError, PermissionError, RuntimeError) as e:
+			except PermissionError as e:
+				# Cancelling the administrator prompt affects only the sign-in preference.
+				self.startOnLogonScreenCheckBox.SetValue(config.getStartOnLogonScreen())
+				gui.messageBox(
+					str(e),
+					_("Sign-in settings unchanged"),
+					style=wx.OK | wx.ICON_INFORMATION,
+					parent=self,
+				)
+			except (OSError, RuntimeError) as e:
 				log.warning("Could not change login screen autostart", exc_info=True)
 				gui.messageBox(
 					str(e),

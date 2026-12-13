@@ -2031,3 +2031,36 @@ def test_onlyNewLightdmRegistrationRequestsRestart(tmp_path):
 	)
 	done.assertClean()
 	assert done.value == [True, False, False, False, [True, False, True]]
+
+
+def test_cancellingSignInAuthorizationStillSavesOtherPreferences(tmp_path):
+	done = run(
+		tmp_path,
+		"""
+		from unittest.mock import Mock
+		config = startCore()
+		import gui
+		from gui import settingsDialogs
+		import languageHandler
+
+		panel = Mock()
+		panel.startAfterLogonCheckBox.IsEnabled.return_value = False
+		panel.startOnLogonScreenCheckBox.GetValue.return_value = True
+		panel.playStartAndExitSoundsCheckBox.IsChecked.return_value = False
+		panel.saveOnExitCheckBox.IsChecked.return_value = True
+		panel.askToExitCheckBox.IsChecked.return_value = True
+		panel.languageNames = [("en", "English")]
+		panel.languageList.GetSelection.return_value = 0
+		languageHandler.isLanguageForced = lambda: True
+		config.getStartOnLogonScreen = lambda: False
+		config.setStartOnLogonScreen = Mock(side_effect=PermissionError("Cancelled"))
+		gui.messageBox = Mock()
+		settingsDialogs.GeneralSettingsPanel.onSave(panel)
+		panel.startOnLogonScreenCheckBox.SetValue.assert_called_once_with(False)
+		gui.messageBox.assert_called_once()
+		result = config.conf["general"]["playStartAndExitSounds"]
+		""",
+		env=xdgEnv(tmp_path),
+	)
+	done.assertClean()
+	assert done.value is False

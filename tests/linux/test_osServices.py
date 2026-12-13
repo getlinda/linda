@@ -1956,3 +1956,24 @@ def test_desktopEntryExecQuotesAsTheSpecificationSays(tmp_path):
 		'"/a\\\\"b\\\\$c\\\\`d\\\\\\\\e"',
 		"/100%%/linda",
 	]
+
+
+def test_secureGreeterLoadsReadOnlySpeechSettings(tmp_path):
+	snapshot = tmp_path / "systemConfig"
+	snapshot.mkdir()
+	(snapshot / "nvda.ini").write_text("schemaVersion = 25\n[speech]\nsynth = openevv\n", encoding="utf-8")
+	snapshot.chmod(0o555)
+	done = run(
+		tmp_path,
+		"""
+		from linuxPlatform import xdg
+		globalVars.appArgs.secure = True
+		globalVars.appArgs.configPath, _temporary = xdg.greeterConfigDir()
+		config = startConfig()
+		result = config.conf["speech"]["synth"]
+		""",
+		env={"XDG_SESSION_CLASS": "greeter", "LINDA_SYSTEM_CONFIG_DIR": str(snapshot)},
+	)
+	done.assertClean()
+	assert done.value == "openevv"
+	assert os.listdir(snapshot) == ["nvda.ini"]

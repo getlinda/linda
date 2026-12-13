@@ -36,12 +36,55 @@ def _rootPath(root: str, relPath: str) -> str:
 	return os.path.join(root, relPath.lstrip("/"))
 
 
+def _trustedPath(path: Path, *, root: Path = Path("/"), owner: int = 0) -> bool:
+	"""Check each component, including intermediate symlinks, before using a system executable."""
+	try:
+		pending = list(reversed(path.relative_to(root).parts))
+		current = root
+		links = 0
+		while pending:
+			part = pending.pop()
+			if part == "..":
+				if current == root:
+					return False
+				current = current.parent
+				continue
+			current /= part
+			info = current.lstat()
+			if info.st_uid != owner:
+				return False
+			if stat.S_ISLNK(info.st_mode):
+				links += 1
+				if links > 40:
+					return False
+				target = current.readlink()
+				current = current.parent
+				if target.is_absolute():
+					target = target.relative_to(root)
+					current = root
+				pending.extend(reversed(target.parts))
+			elif info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+				# The Nix store is sticky. Only root can replace a root-owned store entry.
+				if current != root / "nix/store" or not info.st_mode & stat.S_ISVTX:
+					return False
+		return True
+	except (OSError, ValueError):
+		return False
+
+
 def _readerCommand(root: str) -> str:
 	# pkexec's PATH and the signed-in user's profile are both unreliable in a greeter.
 	for directory in ("/usr/local/bin", "/usr/bin", "/run/current-system/sw/bin", "/opt/linda/bin"):
 		command = f"{directory}/linda"
 		path = _rootPath(root, command)
 		if os.path.isfile(path) and os.stat(path).st_mode & stat.S_IXOTH:
+			if not _trustedPath(
+				Path(path), root=Path(root), owner=0 if root == "/" else os.stat(root).st_uid
+			):
+				raise LoginScreenError(
+					"The system Linda launcher and its path must be administrator-owned"
+					" and protected from other users.",
+				)
 			return command
 	raise LoginScreenError("Install Linda system-wide before enabling it on the sign-in screen.")
 
@@ -253,7 +296,20 @@ def _configureService(dm: str, enable: bool, root: str) -> None:
 			raise LoginScreenError("Could not update the GDM settings database.")
 
 
+def _checkInstalledRuntime() -> None:
+	"""Require an administrator-controlled Python and application before enabling the greeter."""
+	app = Path(__file__).parent.parent
+	paths = [Path(sys.executable), app / "linda.py", Path(__file__)]
+	paths.extend(Path(entry) for entry in sys.path if os.path.exists(entry))
+	if not all(_trustedPath(path) for path in paths):
+		raise LoginScreenError(
+			"Install Linda, its Python interpreter and its dependencies in administrator-owned directories.",
+		)
+
+
 def _applyLocalEnabled(enable: bool, root: str = "/") -> None:
+	if enable and root == "/":
+		_checkInstalledRuntime()
 	dms = detectDisplayManagers(root)
 	if not dms:
 		raise LoginScreenError("No supported display manager (LightDM, GDM, or SDDM) was detected.")
@@ -268,8 +324,10 @@ def _runElevated(args: list[str]) -> None:
 	pkexec = shutil.which("pkexec")
 	if not pkexec:
 		raise LoginScreenError("Administrator privileges are required, and pkexec is not installed.")
-	scriptPath = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "linda.py"))
-	cmd = [pkexec, sys.executable, "-I", scriptPath, APPLY_OPTION, *args]
+	# Never elevate the interpreter or script of a caller's checkout or personal profile.
+	if not _trustedPath(Path(pkexec)):
+		raise LoginScreenError("A trusted system installation of pkexec is required.")
+	cmd = [pkexec, _readerCommand("/"), APPLY_OPTION, *args]
 	result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
 	if result.returncode == 0:
 		return

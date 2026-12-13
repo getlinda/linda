@@ -14,7 +14,8 @@ xdg = harness._loadFile("xdg", harness.SOURCE / "linuxPlatform/xdg.py")
 
 def installReader(root: Path) -> Path:
 	reader = root / "usr/local/bin/linda"
-	reader.parent.mkdir(parents=True)
+	for directory in ("usr", "usr/local", "usr/local/bin"):
+		(root / directory).mkdir(mode=0o755)
 	reader.write_text(
 		'#!/bin/sh\necho "$XDG_SESSION_CLASS $* $DBUS_SESSION_BUS_ADDRESS" > started\nexec sleep 5\n'
 	)
@@ -238,3 +239,47 @@ def test_copyOnlySelectedSectionsAndKeepLastGoodCopy(tmp_path):
 	with pytest.raises(OSError):
 		loginScreen.copySystemConfig(str(src), str(dest))
 	assert (dest / "nvda.ini").read_text() == saved
+
+
+def test_refuseWritableGreeterCodeAndIntermediateSymlinks(tmp_path):
+	reader = installReader(tmp_path)
+	reader.chmod(0o775)
+	with pytest.raises(loginScreen.LoginScreenError, match="administrator-owned"):
+		loginScreen._readerCommand(str(tmp_path))
+	reader.chmod(0o755)
+	real = reader.rename(reader.with_name("real"))
+	directory = tmp_path / "writable"
+	directory.mkdir()
+	directory.chmod(0o777)
+	(directory / "shortcut").symlink_to(real)
+	reader.symlink_to(directory / "shortcut")
+	with pytest.raises(loginScreen.LoginScreenError, match="administrator-owned"):
+		loginScreen._readerCommand(str(tmp_path))
+	directory.chmod(0o755)
+	assert loginScreen._readerCommand(str(tmp_path)) == "/usr/local/bin/linda"
+	assert not loginScreen._trustedPath(reader, root=tmp_path, owner=os.getuid() + 1)
+
+
+def test_pkexecUsesSystemLauncherOnly(monkeypatch):
+	calls = []
+	monkeypatch.setattr(loginScreen.shutil, "which", lambda name: "/usr/bin/pkexec")
+	monkeypatch.setattr(loginScreen, "_readerCommand", lambda root: "/usr/bin/linda")
+	monkeypatch.setattr(loginScreen, "_trustedPath", lambda path: True)
+
+	def run(command, **kwargs):
+		calls.append(command)
+		return subprocess.CompletedProcess(command, 0)
+
+	monkeypatch.setattr(loginScreen.subprocess, "run", run)
+	loginScreen._runElevated(["enable"])
+	assert calls == [["/usr/bin/pkexec", "/usr/bin/linda", "--apply-login-screen", "enable"]]
+	monkeypatch.setattr(loginScreen, "_trustedPath", lambda path: False)
+	with pytest.raises(loginScreen.LoginScreenError):
+		loginScreen._runElevated(["enable"])
+	assert len(calls) == 1
+
+
+def test_refuseUntrustedInterpreterBeforeRegistration(monkeypatch):
+	monkeypatch.setattr(loginScreen, "_trustedPath", lambda path: path != Path(loginScreen.sys.executable))
+	with pytest.raises(loginScreen.LoginScreenError, match="interpreter"):
+		loginScreen._checkInstalledRuntime()

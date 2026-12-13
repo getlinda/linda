@@ -201,6 +201,20 @@ def main() -> NoReturn:
 
 	bootstrap.install()
 
+	if cliArgs == ["--sddm-greeter"]:
+		import time
+
+		from linuxPlatform import displayServer
+
+		for _attempt in range(120):
+			if displayEnv := displayServer.sddmDisplayEnvironment():
+				os.environ.update(displayEnv, XDG_SESSION_CLASS="greeter")
+				sys.argv[1:] = ["--secure", "--disable-addons"]
+				break
+			time.sleep(0.25)
+		else:
+			_fail("No SDDM greeter display became available")
+
 	import globalVars
 	import NVDAState
 	from argsParsing import getParser

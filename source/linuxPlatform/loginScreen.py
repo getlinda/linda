@@ -1,15 +1,11 @@
-"""Cross-distro login screen registration and secure system configuration for Linda.
-
-Supports LightDM (GTK Greeter and Slick Greeter), GDM (via dconf), and SDDM (via Qt accessibility
-drop-in), and securely copies the current user's configuration to the system-wide greeter
-configuration directory without symlinks, add-ons, scratchpad code, or executables.
-"""
+"""Display manager startup and saved settings for secure Linda sessions."""
 
 import os
 import shutil
 import stat
 import subprocess
 import sys
+from pathlib import Path
 
 #: CLI option handled before startup for elevated login-screen changes via pkexec.
 APPLY_OPTION = "--apply-login-screen"
@@ -18,7 +14,6 @@ _LIGHTDM_CONF_DROPIN = "etc/lightdm/lightdm.conf.d/50-linda.conf"
 _LIGHTDM_GTK_DROPIN = "etc/lightdm/lightdm-gtk-greeter.conf.d/50-linda.conf"
 _GREETER_WRAPPER = "etc/linda/greeter-wrapper"
 _GREETER_ORCA_SHIM = "etc/linda/greeter-bin/orca"
-_GDM_DCONF_PROFILE = "etc/dconf/profile/gdm"
 _GDM_DCONF_DROPIN = "etc/dconf/db/gdm.d/50-linda"
 _SDDM_DROPIN = "etc/sddm.conf.d/50-linda-a11y.conf"
 
@@ -102,19 +97,37 @@ def _isLightdmEnabled(root: str) -> bool:
 		return False
 
 
-def _isGdmEnabled(root: str) -> bool:
-	dropin = _rootPath(root, _GDM_DCONF_DROPIN)
-	if not os.path.isfile(dropin):
-		return False
+def _serviceFiles(dm: str, root: str) -> dict[Path, str]:
+	"""A user service restricted to the greeter account, never a root display setup hook."""
+	command = _readerCommand(root)
+	units = Path(root, "etc/systemd/user")
+	name = f"linda-{dm}.service"
+	files = {}
+	if dm == "gdm":
+		target = "graphical-session.target"
+		conditions = "ConditionUser=|gdm\nConditionUser=|Debian-gdm\nConditionUser=|gdm-greeter"
+		args = "--secure --disable-addons"
+	else:
+		target = "default.target"
+		conditions = "ConditionUser=sddm"
+		args = "--sddm-greeter"
+		files[Path(root, _SDDM_DROPIN)] = (
+			"[General]\nGreeterEnvironment=QT_ACCESSIBILITY=1,QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1,"
+			"LINDA_SDDM_GREETER=1\n"
+		)
+	files[units / name] = (
+		f"[Unit]\nDescription=Linda on the {dm.upper()} login screen\n{conditions}\nPartOf={target}\n"
+		f"[Service]\nEnvironment=XDG_SESSION_CLASS=greeter\nExecStart={command} {args}\n"
+	)
+	files[units / f"{target}.d/50-{name}.conf"] = f"[Unit]\nWants={name}\n"
+	return files
+
+
+def _serviceEnabled(dm: str, root: str) -> bool:
 	try:
-		with open(dropin, encoding="utf-8") as handle:
-			return "screen-reader-enabled=true" in handle.read()
-	except OSError:
+		return all(path.read_text(encoding="utf-8") == data for path, data in _serviceFiles(dm, root).items())
+	except (OSError, UnicodeError):
 		return False
-
-
-def _isSddmEnabled(root: str) -> bool:
-	return os.path.isfile(_rootPath(root, _SDDM_DROPIN))
 
 
 def isEnabled(root: str = "/") -> bool:
@@ -125,9 +138,7 @@ def isEnabled(root: str = "/") -> bool:
 	for dm in dms:
 		if dm == "lightdm" and _isLightdmEnabled(root):
 			return True
-		if dm == "gdm" and _isGdmEnabled(root):
-			return True
-		if dm == "sddm" and _isSddmEnabled(root):
+		if dm in ("gdm", "sddm") and _serviceEnabled(dm, root):
 			return True
 	return False
 
@@ -205,34 +216,29 @@ def _configureLightdm(enable: bool, root: str) -> None:
 	_removeFile(_rootPath(root, _LIGHTDM_GTK_DROPIN))
 
 
-def _configureGdm(enable: bool, root: str) -> None:
-	profilePath = _rootPath(root, _GDM_DCONF_PROFILE)
-	dropinPath = _rootPath(root, _GDM_DCONF_DROPIN)
+def _configureService(dm: str, enable: bool, root: str) -> None:
 	if enable:
-		if not os.path.isfile(profilePath):
-			_writeFile(
-				profilePath, "user-db:user\nsystem-db:gdm\nfile-db:/usr/share/gdm/greeter-dconf-defaults\n"
-			)
-		_writeFile(
-			dropinPath,
-			"[org/gnome/desktop/a11y/applications]\nscreen-reader-enabled=true\n",
-		)
+		if root == "/" and not os.path.isdir("/run/systemd/system"):
+			raise LoginScreenError(f"Linda requires systemd user sessions for {dm.upper()} sign-in.")
+		for path, data in _serviceFiles(dm, root).items():
+			_writeFile(str(path), data)
 	else:
-		_removeFile(dropinPath)
-
-	if root == "/" and shutil.which("dconf"):
-		subprocess.run(["dconf", "update"], check=False, capture_output=True)
-
-
-def _configureSddm(enable: bool, root: str) -> None:
-	dropin = _rootPath(root, _SDDM_DROPIN)
-	if enable:
-		_writeFile(
-			dropin,
-			"[General]\nGreeterEnvironment=QT_ACCESSIBILITY=1,QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1\n",
-		)
-	else:
-		_removeFile(dropin)
+		target = "graphical-session.target" if dm == "gdm" else "default.target"
+		name = f"linda-{dm}.service"
+		_removeFile(_rootPath(root, f"etc/systemd/user/{target}.d/50-{name}.conf"))
+		_removeFile(_rootPath(root, f"etc/systemd/user/{name}"))
+		if dm == "sddm":
+			_removeFile(_rootPath(root, _SDDM_DROPIN))
+	# Retire the old switch that launched GNOME's default reader alongside Linda.
+	legacy = _rootPath(root, _GDM_DCONF_DROPIN)
+	if dm == "gdm" and os.path.isfile(legacy):
+		_removeFile(legacy)
+		if (
+			root == "/"
+			and shutil.which("dconf")
+			and subprocess.run(["dconf", "update"], check=False, capture_output=True).returncode
+		):
+			raise LoginScreenError("Could not update the GDM settings database.")
 
 
 def _applyLocalEnabled(enable: bool, root: str = "/") -> None:
@@ -242,10 +248,8 @@ def _applyLocalEnabled(enable: bool, root: str = "/") -> None:
 	for dm in dms:
 		if dm == "lightdm":
 			_configureLightdm(enable, root)
-		elif dm == "gdm":
-			_configureGdm(enable, root)
-		elif dm == "sddm":
-			_configureSddm(enable, root)
+		else:
+			_configureService(dm, enable, root)
 
 
 def _runElevated(args: list[str]) -> None:

@@ -83,16 +83,20 @@ def test_detectAndConfigureGdm(tmp_path: Path) -> None:
 	assert loginScreen.detectDisplayManagers(str(tmp_path)) == ["gdm"]
 	assert not loginScreen.isEnabled(str(tmp_path))
 
+	installReader(tmp_path)
+	legacy = tmp_path / "etc/dconf/db/gdm.d/50-linda"
+	legacy.parent.mkdir(parents=True)
+	legacy.write_text("screen-reader-enabled=true")
+	assert not loginScreen.isEnabled(str(tmp_path))
 	loginScreen.setEnabled(True, root=str(tmp_path))
 	assert loginScreen.isEnabled(str(tmp_path))
-	profile = tmp_path / "etc" / "dconf" / "profile" / "gdm"
-	dropin = tmp_path / "etc" / "dconf" / "db" / "gdm.d" / "50-linda"
-	assert "system-db:gdm" in profile.read_text(encoding="utf-8")
-	assert "screen-reader-enabled=true" in dropin.read_text(encoding="utf-8")
-
+	assert not legacy.exists()
+	unit = tmp_path / "etc/systemd/user/linda-gdm.service"
+	assert "ExecStart=/usr/local/bin/linda --secure --disable-addons" in unit.read_text()
+	assert "ConditionUser=|Debian-gdm" in unit.read_text()
 	loginScreen.setEnabled(False, root=str(tmp_path))
 	assert not loginScreen.isEnabled(str(tmp_path))
-	assert not dropin.exists()
+	assert not unit.exists()
 
 
 def test_detectAndConfigureSddm(tmp_path: Path) -> None:
@@ -101,10 +105,16 @@ def test_detectAndConfigureSddm(tmp_path: Path) -> None:
 	os.symlink("/usr/lib/systemd/system/sddm.service", dmLink)
 
 	assert loginScreen.detectDisplayManagers(str(tmp_path)) == ["sddm"]
+	installReader(tmp_path)
 	loginScreen.setEnabled(True, root=str(tmp_path))
 	assert loginScreen.isEnabled(str(tmp_path))
 	dropin = tmp_path / "etc" / "sddm.conf.d" / "50-linda-a11y.conf"
 	assert "QT_ACCESSIBILITY=1" in dropin.read_text(encoding="utf-8")
+	unit = tmp_path / "etc/systemd/user/linda-sddm.service"
+	assert "ConditionUser=sddm" in unit.read_text()
+	assert "ExecStart=/usr/local/bin/linda --sddm-greeter" in unit.read_text()
+	unit.unlink()
+	assert not loginScreen.isEnabled(str(tmp_path))
 
 	loginScreen.setEnabled(False, root=str(tmp_path))
 	assert not loginScreen.isEnabled(str(tmp_path))
@@ -179,3 +189,18 @@ def test_greeterConfigDirSelectionAndFallback(monkeypatch: pytest.MonkeyPatch, t
 	assert isTemp
 	assert os.path.isdir(path)
 	os.rmdir(path)
+
+
+def test_sddmJoinsOnlyMarkedGreeterDisplay(tmp_path):
+	display = harness._loadFile("displayServer", harness.SOURCE / "linuxPlatform/displayServer.py")
+	process = tmp_path / "123"
+	process.mkdir()
+	(process / "exe").symlink_to("/usr/bin/sddm-greeter-qt6")
+	env = process / "environ"
+	env.write_bytes(b"DISPLAY=:2\0DBUS_SESSION_BUS_ADDRESS=unix:path=/test\0UNRELATED=omit\0")
+	assert display.sddmDisplayEnvironment(str(tmp_path)) is None
+	env.write_bytes(env.read_bytes() + b"LINDA_SDDM_GREETER=1\0")
+	assert display.sddmDisplayEnvironment(str(tmp_path)) == {
+		"DISPLAY": ":2",
+		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/test",
+	}

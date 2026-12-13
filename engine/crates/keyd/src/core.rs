@@ -300,6 +300,8 @@ struct Caller {
 pub struct Core<D: Devices> {
     devices: D,
     virt: Virt<D::Virtual>,
+    /// The session whose desktop had the opportunity to discover this device.
+    virtual_session: Option<String>,
     keyboards: BTreeMap<u32, Kbd<D::Keyboard>>,
     /// Controllers opened read-only and never grabbed.
     controllers: BTreeMap<u32, Ctrl<D::Controller>>,
@@ -384,6 +386,7 @@ impl<D: Devices> Core<D> {
         Core {
             devices,
             virt: Virt::Absent,
+            virtual_session: None,
             keyboards: BTreeMap::new(),
             controllers: BTreeMap::new(),
             controller_open_failed: BTreeSet::new(),
@@ -1638,6 +1641,17 @@ impl<D: Devices> Core<D> {
                 self.let_go(Some(why), false, now);
             }
             return;
+        }
+        // A new compositor may never have opened a previous session's virtual device.
+        // Give it a fresh hotplug and the full settling interval before grabbing anything.
+        // A reconnect within one session keeps the device and its lock state.
+        if self.virtual_session.as_deref() != self.session_in_front() {
+            debug_assert!(!self.capturing);
+            self.virt = Virt::Absent;
+            self.virtual_session = self.session_in_front().map(str::to_owned);
+            self.leds = None;
+            self.leds_by = None;
+            self.sysrq_active = false;
         }
         match &self.virt {
             Virt::Absent => {

@@ -1164,8 +1164,30 @@ fn a_client_of_the_session_in_front_replaces_one_in_the_background() {
     assert!(t.closed(CLIENT));
     assert!(matches!(t.sent_to(OTHER)[0], ToClient::Welcome { .. }));
     t.from(OTHER, FromClient::Start);
+    assert_eq!(t.w.virtual_made(), 2);
+    assert!(!t.w.grabbed(k));
+    t.pass(VIRTUAL_SETTLE);
+    assert!(t.w.grabbed(k));
+}
+
+#[test]
+fn changing_desktops_as_the_same_user_waits_for_a_fresh_virtual_keyboard() {
+    let (mut t, k) = T::capturing();
+    t.core.disconnected(CLIENT, t.now);
+    t.take();
+    t.logind(front("5", PEER.uid));
+    t.connect(OTHER, PEER);
+    t.hello_asking(OTHER, FEATURE_VIRTUAL_SEEN);
+    t.core.admitted(OTHER, Ok("5".into()), t.now);
+    t.take();
+    t.from(OTHER, FromClient::Start);
+    assert_eq!(t.w.virtual_made(), 2);
+    t.pass(VIRTUAL_SETTLE - ms(1));
+    assert!(!t.w.grabbed(k));
+    t.desktop_leds(0);
     t.pass(ms(1));
-    assert!(t.w.grabbed(k), "the virtual keyboard is kept");
+    assert!(t.w.grabbed(k));
+    assert_eq!(T::virtual_word(&t.sent_to(OTHER)).0, vec![VIRTUAL_SEEN]);
 }
 
 #[test]

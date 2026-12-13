@@ -52,8 +52,18 @@ def test_detectAndConfigureLightdmGtk(tmp_path: Path) -> None:
 	)
 	loginScreen.setEnabled(False, root=str(tmp_path))
 	assert not loginScreen.isEnabled(str(tmp_path))
-	assert not wrapper.exists()
+	assert not (tmp_path / "etc/lightdm/lightdm.conf.d/50-linda.conf").exists()
 	assert not (tmp_path / "etc/linda/greeter-bin/orca").exists()
+	# Simulate a daemon that still has the old greeter-wrapper setting in memory.
+	assert "/bin/linda" not in wrapper.read_text()
+	greeter = subprocess.run(
+		[str(wrapper), "--linda-session", "printf", "%s", "normal sign-in"],
+		check=True,
+		capture_output=True,
+		text=True,
+		timeout=5,
+	)
+	assert greeter.stdout == "normal sign-in"
 
 
 def test_detectAndConfigureLightdmSlick(tmp_path: Path) -> None:

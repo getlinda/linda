@@ -163,10 +163,10 @@ def _removeFile(path: str) -> None:
 		pass
 
 
-def _lightdmWrapper(command: str) -> str:
+def _lightdmWrapper(command: str | None) -> str:
 	# Run *inside* the distribution wrapper so the greeter and Linda share D-Bus.
 	# Keep the original greeter command and arguments, even if Linda fails.
-	return f"""#!/bin/sh
+	session = """#!/bin/sh
 if [ "$1" != --linda-session ]; then
     for session in /usr/lib/lightdm/lightdm-greeter-session /usr/libexec/lightdm-greeter-session; do
         if [ -x "$session" ]; then
@@ -179,7 +179,14 @@ if [ "$1" != --linda-session ]; then
 else
     shift
 fi
-export XDG_SESSION_CLASS=greeter
+"""
+	if command is None:
+		# The running daemon keeps the old wrapper path until LightDM restarts.
+		# It must still be possible to sign in after disabling or uninstalling Linda.
+		return session + 'exec "$@"\n'
+	return (
+		session
+		+ f"""export XDG_SESSION_CLASS=greeter
 unset NO_AT_BRIDGE
 if [ -x {command} ]; then
     {command} --secure --disable-addons </dev/null &
@@ -193,6 +200,7 @@ if [ -x {command} ]; then
 fi
 exec "$@"
 """
+	)
 
 
 def _configureLightdm(enable: bool, root: str) -> None:
@@ -212,8 +220,9 @@ def _configureLightdm(enable: bool, root: str) -> None:
 		)
 		_writeFile(dmDropin, f"[Seat:*]\ngreeter-wrapper=/{_GREETER_WRAPPER}\n")
 	else:
+		if os.path.exists(wrapper) or os.path.exists(dmDropin):
+			_writeFile(wrapper, _lightdmWrapper(None), mode=0o755)
 		_removeFile(dmDropin)
-		_removeFile(wrapper)
 		_removeFile(orcaShim)
 	# Remove the previous GTK-only registration. Leave the user's Slick preferences intact.
 	_removeFile(_rootPath(root, _LIGHTDM_GTK_DROPIN))

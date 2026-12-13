@@ -283,3 +283,16 @@ def test_refuseUntrustedInterpreterBeforeRegistration(monkeypatch):
 	monkeypatch.setattr(loginScreen, "_trustedPath", lambda path: path != Path(loginScreen.sys.executable))
 	with pytest.raises(loginScreen.LoginScreenError, match="interpreter"):
 		loginScreen._checkInstalledRuntime()
+
+
+@pytest.mark.parametrize("dm", ["gdm", "sddm"])
+def test_greeterServiceRecoveryIsBounded(tmp_path, dm):
+	installReader(tmp_path)
+	loginScreen._configureService(dm, True, str(tmp_path))
+	unit = tmp_path / f"etc/systemd/user/linda-{dm}.service"
+	lines = unit.read_text().splitlines()
+	assert "Restart=on-failure" in lines
+	assert "RestartSec=2" in lines
+	assert "StartLimitBurst=3" in lines
+	assert "StartLimitIntervalSec=180" in lines
+	assert lines.index("StartLimitBurst=3") < lines.index("[Service]") < lines.index("Restart=on-failure")

@@ -163,7 +163,11 @@ def _serviceFiles(dm: str, root: str) -> dict[Path, str]:
 		)
 	files[units / name] = (
 		f"[Unit]\nDescription=Linda on the {dm.upper()} login screen\n{conditions}\nPartOf={target}\n"
+		# Allow recovery from a reader crash, but bound retries even when SDDM
+		# spends the full 30 seconds waiting for a display on every attempt.
+		"StartLimitIntervalSec=180\nStartLimitBurst=3\n"
 		f"[Service]\nEnvironment=XDG_SESSION_CLASS=greeter\nExecStart={command} {args}\n"
+		"Restart=on-failure\nRestartSec=2\n"
 	)
 	files[units / f"{target}.d/50-{name}.conf"] = f"[Unit]\nWants={name}\n"
 	return files

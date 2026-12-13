@@ -552,6 +552,7 @@ Keep a working way to sign in while testing.
 2. In General settings, check **Use Linda during sign-in**.
 3. Choose **Copy saved settings for sign-in**, select **Speech, voice and audio** and any other settings you need, then choose **Continue**.
 4. Approve the administrator prompt. After the success message, press **OK** there and **OK** in Settings. Approve the separate startup change if prompted.
+5. On LightDM, save your work and **restart the computer once** after enabling Linda. Signing out keeps the running display manager's old settings. Later voice changes only require copying the saved settings again.
 
 The copy replaces the previous snapshot in `/etc/linda/systemConfig`. Other local users can read it.
 Leave personal dictionaries and profiles unchecked unless you want to share them.

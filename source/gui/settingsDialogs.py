@@ -993,10 +993,21 @@ class GeneralSettingsPanel(SettingsPanel):
 			import systemUtils
 
 			try:
-				systemUtils.ExecAndPump(
+				change = systemUtils.ExecAndPump(
 					config.setStartOnLogonScreen,
 					self.startOnLogonScreenCheckBox.GetValue(),
 				)
+				if change.funcRes:
+					gui.messageBox(
+						# Translators: LightDM keeps its startup configuration across sign-outs.
+						_(
+							"Save your work and restart the computer to use Linda during sign-in. "
+							"Signing out alone will keep the previous LightDM settings.",
+						),
+						_("Restart required"),
+						style=wx.OK | wx.ICON_INFORMATION,
+						parent=self,
+					)
 			except (OSError, PermissionError, RuntimeError) as e:
 				log.warning("Could not change login screen autostart", exc_info=True)
 				gui.messageBox(

@@ -225,11 +225,14 @@ def _setStartOnLogonScreen(enable: bool) -> None:
 	easeOfAccess.setAutoStart(easeOfAccess.AutoStartContext.ON_LOGON_SCREEN, enable)
 
 
-def setStartOnLogonScreen(enable: bool) -> None:
-	"""Toggle whether NVDA starts on the logon screen automatically."""
+def setStartOnLogonScreen(enable: bool) -> bool:
+	"""Apply a sign-in change and report whether LightDM needs to load a new wrapper."""
+	from linuxPlatform import loginScreen
+
 	if getStartOnLogonScreen() == enable:
-		return
+		return False
 	_setStartOnLogonScreen(enable)
+	return enable and "lightdm" in loginScreen.detectDisplayManagers()
 
 
 def setSystemConfigToCurrentConfig(groups: tuple[str, ...]) -> None:

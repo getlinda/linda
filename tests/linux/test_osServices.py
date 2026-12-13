@@ -2011,3 +2011,23 @@ def test_loginCopyDialogPassesSelectionAndAnnouncesProgress(tmp_path):
 	assert done.value[0].startswith("Copying settings")
 	assert done.value[1] == ["speech"]
 	assert done.value[2].startswith("Settings copied successfully")
+
+
+def test_onlyNewLightdmRegistrationRequestsRestart(tmp_path):
+	done = run(
+		tmp_path,
+		"""
+		config = startConfig()
+		from linuxPlatform import loginScreen
+		changes = []
+		loginScreen.isEnabled = lambda: bool(changes and changes[-1])
+		loginScreen.setEnabled = changes.append
+		loginScreen.detectDisplayManagers = lambda: ["lightdm"]
+		result = [config.setStartOnLogonScreen(value) for value in (True, True, False)]
+		loginScreen.detectDisplayManagers = lambda: ["gdm"]
+		result.extend([config.setStartOnLogonScreen(True), changes])
+		""",
+		env=xdgEnv(tmp_path),
+	)
+	done.assertClean()
+	assert done.value == [True, False, False, False, [True, False, True]]

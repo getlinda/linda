@@ -5,6 +5,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 #: CLI option handled before startup for elevated login-screen changes via pkexec.
@@ -17,12 +18,14 @@ _GREETER_ORCA_SHIM = "etc/linda/greeter-bin/orca"
 _GDM_DCONF_DROPIN = "etc/dconf/db/gdm.d/50-linda"
 _SDDM_DROPIN = "etc/sddm.conf.d/50-linda-a11y.conf"
 
-#: Top-level directories in user config excluded from systemConfig for security.
-_EXCLUDED_TOP_DIRS = frozenset({"scratchpad", "addons", "addonStore", "updates", "cache", "__pycache__"})
-#: File extensions excluded from systemConfig so no code or binaries are copied.
-_EXCLUDED_EXTENSIONS = frozenset(
-	{".exe", ".dll", ".so", ".dylib", ".py", ".pyc", ".pyo", ".sh", ".bash", ".bin"}
-)
+# Only the selected sections are public. In particular, never publish Remote Access keys.
+_COPY_SECTIONS = {
+	"speech": ("speech", "audio"),
+	"braille": ("braille",),
+	"keyboard": ("keyboard", "inputComposition"),
+	"general": ("general", "presentation", "mouse", "reviewCursor", "documentFormatting"),
+}
+COPY_GROUPS = (*_COPY_SECTIONS, "profiles", "dictionaries")
 
 
 class LoginScreenError(OSError):
@@ -275,102 +278,111 @@ def setEnabled(enable: bool, root: str = "/") -> None:
 	_runElevated(["enable" if enable else "disable"])
 
 
+def _copySettingsFile(
+	dirFd: int,
+	name: str,
+	destination: Path,
+	owner: int,
+	sections: set[str] | None,
+) -> None:
+	from configobj import ConfigObj, ConfigObjError
+
+	# Check the opened file, not a path which could be swapped between stat and copy.
+	fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirFd)
+	with os.fdopen(fd, "rb") as source:
+		info = os.fstat(fd)
+		if info.st_uid != owner or not stat.S_ISREG(info.st_mode):
+			raise PermissionError("Only regular settings files owned by the requesting user can be copied.")
+		destination.parent.mkdir(exist_ok=True)
+		with destination.open("wb") as output:
+			if sections is None:
+				shutil.copyfileobj(source, output)
+			else:
+				try:
+					settings = ConfigObj(source, encoding="UTF-8", interpolation=False)
+					public = ConfigObj(encoding="UTF-8", interpolation=False, indent_type="\t")
+					for key in ("schemaVersion", *settings.sections):
+						if key in settings and (key == "schemaVersion" or key in sections):
+							public[key] = settings[key].dict() if key in settings.sections else settings[key]
+					public.write(output)
+				except (ConfigObjError, UnicodeError) as error:
+					raise LoginScreenError("Unable to read the saved settings.") from error
+		destination.chmod(0o644)
+
+
 def copySystemConfig(
 	fromPath: str,
 	toPath: str | None = None,
 	*,
 	expectedOwnerUid: int | None = None,
+	groups: tuple[str, ...] = COPY_GROUPS,
 ) -> None:
-	"""Securely copy safe user configuration files to the system-wide greeter config directory.
-
-	Never follows symlinks, skips add-ons, scratchpad, caches, and executable/script files,
-	and writes atomically via a staging directory.
-	"""
-	if not os.path.isabs(fromPath):
-		raise LoginScreenError("Source configuration path must be absolute.")
-	if os.path.islink(fromPath) or not os.path.isdir(fromPath):
-		raise LoginScreenError(f"Source configuration directory does not exist: {fromPath}")
-	if expectedOwnerUid is not None:
-		srcStat = os.lstat(fromPath)
-		if srcStat.st_uid != expectedOwnerUid:
-			raise PermissionError("Source configuration directory is not owned by the requesting user.")
-
+	"""Publish only the selected saved settings, restoring the previous copy on failure."""
+	if not groups or set(groups).difference(COPY_GROUPS):
+		raise LoginScreenError("Select valid settings to copy.")
+	if not os.path.isabs(fromPath) or os.path.islink(fromPath) or not os.path.isdir(fromPath):
+		raise LoginScreenError("Select an absolute configuration directory without a symlink.")
 	if toPath is None:
 		from linuxPlatform import xdg
 
 		toPath = xdg.systemConfigDir()
-	destRoot = toPath
-	realSourceRoot = os.path.realpath(fromPath)
-	parentDir = os.path.dirname(destRoot)
-	os.makedirs(parentDir, mode=0o755, exist_ok=True)
-	stagingDir = f"{destRoot}.tmp.{os.getpid()}"
-	shutil.rmtree(stagingDir, ignore_errors=True)
-	os.makedirs(stagingDir, mode=0o755, exist_ok=True)
-
-	try:
-		for curSourceDir, subDirs, files in os.walk(fromPath, followlinks=False):
-			if os.path.islink(curSourceDir):
-				subDirs.clear()
-				continue
-			if os.path.realpath(curSourceDir) != realSourceRoot and not os.path.realpath(
-				curSourceDir
-			).startswith(realSourceRoot + os.sep):
-				subDirs.clear()
-				continue
-
-			if curSourceDir == fromPath:
-				subDirs[:] = [
+	dest = Path(toPath)
+	dest.parent.mkdir(parents=True, exist_ok=True)
+	owner = expectedOwnerUid if expectedOwnerUid is not None else os.getuid()
+	sections = {section for group in groups for section in _COPY_SECTIONS.get(group, ())}
+	with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+		stage = Path(tmp, "new")
+		stage.mkdir()
+		stage.chmod(0o755)
+		for folder, dirs, files, dirFd in os.fwalk(fromPath, follow_symlinks=False):
+			if os.fstat(dirFd).st_uid != owner:
+				raise PermissionError("Settings must belong to the requesting user.")
+			relative = Path(folder).relative_to(fromPath)
+			if not relative.parts:
+				dirs[:] = [
 					d
-					for d in subDirs
-					if d not in _EXCLUDED_TOP_DIRS and not os.path.islink(os.path.join(curSourceDir, d))
+					for d in dirs
+					if (d == "profiles" and "profiles" in groups)
+					or (d == "speechDicts" and "dictionaries" in groups)
 				]
-				curDestDir = stagingDir
-			else:
-				subDirs[:] = [d for d in subDirs if not os.path.islink(os.path.join(curSourceDir, d))]
-				relDir = os.path.relpath(curSourceDir, fromPath)
-				curDestDir = os.path.join(stagingDir, relDir)
-
-			os.makedirs(curDestDir, mode=0o755, exist_ok=True)
-			os.chmod(curDestDir, 0o755)
-
-			for filename in files:
-				srcFile = os.path.join(curSourceDir, filename)
-				if os.path.islink(srcFile):
-					continue
-				if os.path.splitext(filename)[1].lower() in _EXCLUDED_EXTENSIONS:
-					continue
-				try:
-					fileStat = os.lstat(srcFile)
-				except OSError:
-					continue
-				if not stat.S_ISREG(fileStat.st_mode):
-					continue
-				destFile = os.path.join(curDestDir, filename)
-				shutil.copyfile(srcFile, destFile)
-				os.chmod(destFile, 0o644)
-
-		backupDir = f"{destRoot}.old.{os.getpid()}"
-		shutil.rmtree(backupDir, ignore_errors=True)
-		if os.path.exists(destRoot) or os.path.islink(destRoot):
-			os.replace(destRoot, backupDir)
-		os.replace(stagingDir, destRoot)
-		shutil.rmtree(backupDir, ignore_errors=True)
-	except BaseException:
-		shutil.rmtree(stagingDir, ignore_errors=True)
-		raise
+				_copySettingsFile(dirFd, "nvda.ini", stage / "nvda.ini", owner, sections)
+				for group, name in (("keyboard", "gestures.ini"), ("profiles", "profileTriggers.ini")):
+					if group in groups and name in files:
+						_copySettingsFile(dirFd, name, stage / name, owner, None)
+				continue
+			dirs.clear()
+			profile = relative.name == "profiles"
+			for name in files:
+				if name.endswith(".ini" if profile else ".dic") and not os.path.islink(
+					os.path.join(folder, name)
+				):
+					_copySettingsFile(
+						dirFd, name, stage / relative / name, owner, sections if profile else None
+					)
+		if not (stage / "nvda.ini").is_file():
+			raise LoginScreenError("No saved configuration was found.")
+		backup = Path(tmp, "previous")
+		if dest.exists():
+			os.replace(dest, backup)
+		try:
+			os.replace(stage, dest)
+		except OSError:
+			if backup.exists():
+				os.replace(backup, dest)
+			raise
 
 
-def copyCurrentConfigToSystem(fromPath: str | None = None) -> None:
-	"""Copy the current user's configuration to the system-wide login screen config."""
+def copyCurrentConfigToSystem(fromPath: str | None = None, *, groups: tuple[str, ...] = COPY_GROUPS) -> None:
+	"""Copy the current user's saved settings to the login screen."""
 	import NVDAState
 
 	from linuxPlatform import xdg
 
 	src = fromPath or NVDAState.WritePaths.configDir or xdg.userConfigDir()
 	if os.geteuid() == 0:
-		copySystemConfig(src)
+		copySystemConfig(src, groups=groups)
 		return
-	_runElevated(["copy", src])
+	_runElevated(["copy", src, *groups])
 
 
 def main(arguments: list[str]) -> int:
@@ -384,10 +396,12 @@ def main(arguments: list[str]) -> int:
 			_applyLocalEnabled(True)
 		elif action == "disable" and len(arguments) == 1:
 			_applyLocalEnabled(False)
-		elif action == "copy" and len(arguments) == 2:
+		elif action == "copy" and len(arguments) >= 2:
 			pkexecUid = os.environ.get("PKEXEC_UID")
 			expectedUid = int(pkexecUid) if pkexecUid and pkexecUid.isdigit() else None
-			copySystemConfig(arguments[1], expectedOwnerUid=expectedUid)
+			copySystemConfig(
+				arguments[1], expectedOwnerUid=expectedUid, groups=tuple(arguments[2:]) or COPY_GROUPS
+			)
 		else:
 			print(f"linda: invalid --apply-login-screen arguments: {arguments}", file=sys.stderr)
 			return 2

@@ -232,11 +232,11 @@ def setStartOnLogonScreen(enable: bool) -> None:
 	_setStartOnLogonScreen(enable)
 
 
-def setSystemConfigToCurrentConfig() -> None:
+def setSystemConfigToCurrentConfig(groups: tuple[str, ...]) -> None:
 	"""Replace the system-wide login screen configuration with safe files from the current config."""
 	from linuxPlatform import loginScreen
 
-	loginScreen.copyCurrentConfigToSystem()
+	loginScreen.copyCurrentConfigToSystem(groups=groups)
 
 
 def _transformSpec(spec: ConfigObj):

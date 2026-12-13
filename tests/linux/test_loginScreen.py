@@ -142,7 +142,7 @@ def test_copySystemConfigSecurity(tmp_path: Path) -> None:
 
 	loginScreen.copySystemConfig(str(src), str(dest), expectedOwnerUid=os.getuid())
 
-	assert (dest / "nvda.ini").read_text(encoding="utf-8") == "[speech]\nsynth=espeak\n"
+	assert "synth = espeak" in (dest / "nvda.ini").read_text(encoding="utf-8")
 	assert (dest / "profiles" / "work.ini").is_file()
 	assert (dest / "speechDicts" / "default.dic").is_file()
 	assert not (dest / "scratchpad").exists()
@@ -204,3 +204,27 @@ def test_sddmJoinsOnlyMarkedGreeterDisplay(tmp_path):
 		"DISPLAY": ":2",
 		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/test",
 	}
+
+
+def test_copyOnlySelectedSectionsAndKeepLastGoodCopy(tmp_path):
+	src = tmp_path / "settings"
+	src.mkdir()
+	dest = tmp_path / "systemConfig"
+	ini = src / "nvda.ini"
+	ini.write_text(
+		"schemaVersion = 25\n[speech]\nsynth = openevv\n[[openevv]]\nvoice = 123\n"
+		"[remote]\n[[controlServer]]\nkey = private\n[keyboard]\nkeyboardLayout = desktop\n",
+	)
+	(src / "history.txt").write_text("private")
+	(src / "gestures.ini").write_text("private")
+	loginScreen.copySystemConfig(str(src), str(dest), groups=("speech",))
+	assert os.listdir(dest) == ["nvda.ini"]
+	saved = (dest / "nvda.ini").read_text()
+	assert "schemaVersion = 25" in saved
+	assert "synth = openevv" in saved and "voice = 123" in saved
+	assert "remote" not in saved and "private" not in saved and "keyboard" not in saved
+	ini.unlink()
+	ini.symlink_to(src / "history.txt")
+	with pytest.raises(OSError):
+		loginScreen.copySystemConfig(str(src), str(dest))
+	assert (dest / "nvda.ini").read_text() == saved

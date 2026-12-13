@@ -882,7 +882,7 @@ class GeneralSettingsPanel(SettingsPanel):
 			self,
 			# Translators: The label for a setting in general settings to
 			# allow NVDA to come up on the login screen.
-			label=_("Use NVDA during sign-in (requires administrator privileges)"),
+			label=_("Use Linda during sign-in (requires administrator privileges)"),
 		)
 		self.bindHelpEvent("GeneralSettingsStartOnLogOnScreen", self.startOnLogonScreenCheckBox)
 		self.startOnLogonScreenCheckBox.SetValue(config.getStartOnLogonScreen())
@@ -895,8 +895,7 @@ class GeneralSettingsPanel(SettingsPanel):
 			label=_(
 				# Translators: The label for a button in general settings to copy
 				# current user settings to system settings for use on the sign-in screen.
-				"Use currently saved settings during sign-in and on secure screens"
-				" (requires administrator privileges)",
+				"Copy saved settings for sign-in (requires administrator privileges)",
 			),
 		)
 		self.bindHelpEvent("GeneralSettingsCopySettings", self.copySettingsButton)
@@ -908,24 +907,54 @@ class GeneralSettingsPanel(SettingsPanel):
 	def onCopySettings(self, evt):
 		import systemUtils
 
-		confirm = gui.messageBox(
-			_(
-				# Translators: A confirmation message before copying user settings to the system
-				# configuration for use on the sign-in screen.
-				"This will copy your currently saved settings (speech, braille, keyboard, and"
-				" profiles) to the system configuration for the sign-in screen.\n"
-				"Add-ons and scratchpad files are excluded for security.\n\n"
-				"Do you want to continue?",
-			),
-			# Translators: The title of the confirmation dialog for copying settings.
-			_("Copy Settings"),
-			style=wx.YES_NO | wx.ICON_QUESTION,
-			parent=self,
+		choices = (
+			("speech", _("Speech, voice and audio")),
+			("braille", _("Braille")),
+			("keyboard", _("Keyboard and input gestures")),
+			("general", _("General settings, navigation and formatting")),
+			("profiles", _("Apply the selected settings to saved profiles and copy their triggers")),
+			("dictionaries", _("Speech dictionaries")),
 		)
-		if confirm != wx.YES:
-			return
+		with wx.Dialog(self, title=_("Copy Settings")) as dialog:
+			layout = wx.BoxSizer(wx.VERTICAL)
+			layout.Add(
+				wx.StaticText(
+					dialog,
+					label=_(
+						"Choose saved settings to use during sign-in. This replaces the previous copy.\n"
+						"Other users can read the copied settings. Add-ons and Remote Access are excluded.",
+					),
+				),
+				flag=wx.ALL,
+				border=10,
+			)
+			boxes = {}
+			for key, label in choices:
+				box = boxes[key] = wx.CheckBox(dialog, label=label)
+				box.SetValue(key not in ("profiles", "dictionaries"))
+				layout.Add(box, flag=wx.LEFT | wx.RIGHT | wx.BOTTOM, border=10)
+			buttons = dialog.CreateButtonSizer(wx.OK | wx.CANCEL)
+			proceed = dialog.FindWindowById(wx.ID_OK, dialog)
+			proceed.SetLabel(_("&Continue"))
+			dialog.Bind(
+				wx.EVT_CHECKBOX, lambda evt: proceed.Enable(any(b.IsChecked() for b in boxes.values()))
+			)
+			layout.Add(buttons, flag=wx.EXPAND | wx.ALL, border=10)
+			dialog.SetSizerAndFit(layout)
+			dialog.CenterOnParent()
+			boxes["speech"].SetFocus()
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+			groups = tuple(key for key, box in boxes.items() if box.IsChecked())
+		progress = gui.IndeterminateProgressDialog(
+			self, _("Copy Settings"), _("Copying settings for sign-in…")
+		)
 		try:
-			systemUtils.ExecAndPump(config.setSystemConfigToCurrentConfig)
+			try:
+				ui.message(_("Copying settings for sign-in…"))
+				systemUtils.ExecAndPump(config.setSystemConfigToCurrentConfig, groups)
+			finally:
+				progress.done()
 		except (OSError, PermissionError, RuntimeError) as e:
 			log.warning("Could not copy settings to system configuration", exc_info=True)
 			gui.messageBox(
@@ -938,7 +967,10 @@ class GeneralSettingsPanel(SettingsPanel):
 			return
 		gui.messageBox(
 			# Translators: A message shown after user settings are copied to the system configuration.
-			_("Successfully copied your current user settings to the system configuration."),
+			_(
+				"Settings copied successfully. To start Linda during sign-in, "
+				"select Use Linda during sign-in and press OK in Settings.",
+			),
 			# Translators: The title of a success dialog after copying user settings.
 			_("Success"),
 			style=wx.OK,
@@ -970,10 +1002,11 @@ class GeneralSettingsPanel(SettingsPanel):
 				gui.messageBox(
 					str(e),
 					# Translators: The title of a dialog when changing login screen settings fails.
-					_("Insufficient Privileges"),
+					_("Error changing sign-in settings"),
 					style=wx.OK | wx.ICON_ERROR,
 					parent=self,
 				)
+				raise ValueError("Sign-in settings were not saved") from e
 
 	def postSave(self):
 		if self.oldLanguage != config.conf["general"]["language"]:

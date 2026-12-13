@@ -1977,3 +1977,37 @@ def test_secureGreeterLoadsReadOnlySpeechSettings(tmp_path):
 	done.assertClean()
 	assert done.value == "openevv"
 	assert os.listdir(snapshot) == ["nvda.ini"]
+
+
+def test_loginCopyDialogPassesSelectionAndAnnouncesProgress(tmp_path):
+	done = run(
+		tmp_path,
+		"""
+		config = startCore()
+		import wx
+		import gui
+		from gui import settingsDialogs
+		import ui
+
+		app = wx.App()
+		parent = wx.Frame(None)
+		result = []
+		config.setSystemConfigToCurrentConfig = lambda groups: result.append(list(groups))
+		ui.message = lambda message: result.append(message)
+		gui.messageBox = lambda message, *a, **kw: result.append(message)
+		def choose():
+			dialog = next(w for w in wx.GetTopLevelWindows() if isinstance(w, wx.Dialog))
+			boxes = [child for child in dialog.GetChildren() if isinstance(child, wx.CheckBox)]
+			for index, box in enumerate(boxes):
+				box.SetValue(index == 0)
+			dialog.EndModal(wx.ID_OK)
+		wx.CallAfter(choose)
+		settingsDialogs.GeneralSettingsPanel.onCopySettings(parent, None)
+		parent.Destroy()
+		""",
+		env=xdgEnv(tmp_path),
+	)
+	done.assertClean()
+	assert done.value[0].startswith("Copying settings")
+	assert done.value[1] == ["speech"]
+	assert done.value[2].startswith("Settings copied successfully")

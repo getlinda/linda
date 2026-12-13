@@ -5,22 +5,17 @@ drop-in), and securely copies the current user's configuration to the system-wid
 configuration directory without symlinks, add-ons, scratchpad code, or executables.
 """
 
-import configparser
 import os
 import shutil
 import stat
 import subprocess
 import sys
 
-from linuxPlatform import launcher, xdg
-from logHandler import log
-
 #: CLI option handled before startup for elevated login-screen changes via pkexec.
 APPLY_OPTION = "--apply-login-screen"
 
 _LIGHTDM_CONF_DROPIN = "etc/lightdm/lightdm.conf.d/50-linda.conf"
 _LIGHTDM_GTK_DROPIN = "etc/lightdm/lightdm-gtk-greeter.conf.d/50-linda.conf"
-_LIGHTDM_SLICK_CONF = "etc/lightdm/slick-greeter.conf"
 _GREETER_WRAPPER = "etc/linda/greeter-wrapper"
 _GREETER_ORCA_SHIM = "etc/linda/greeter-bin/orca"
 _GDM_DCONF_PROFILE = "etc/dconf/profile/gdm"
@@ -43,11 +38,14 @@ def _rootPath(root: str, relPath: str) -> str:
 	return os.path.join(root, relPath.lstrip("/"))
 
 
-def _readerCommand() -> str:
-	try:
-		return launcher.lastingCommand()
-	except launcher.NoLastingCommand:
-		return launcher.LAUNCHER_NAME
+def _readerCommand(root: str) -> str:
+	# pkexec's PATH and the signed-in user's profile are both unreliable in a greeter.
+	for directory in ("/usr/local/bin", "/usr/bin", "/run/current-system/sw/bin", "/opt/linda/bin"):
+		command = f"{directory}/linda"
+		path = _rootPath(root, command)
+		if os.path.isfile(path) and os.stat(path).st_mode & stat.S_IXOTH:
+			return command
+	raise LoginScreenError("Install Linda system-wide before enabling it on the sign-in screen.")
 
 
 def detectDisplayManagers(root: str = "/") -> list[str]:
@@ -65,6 +63,9 @@ def detectDisplayManagers(root: str = "/") -> list[str]:
 			if dm in target:
 				_add(dm)
 
+	if detected:
+		return detected
+
 	defaultDm = _rootPath(root, "etc/X11/default-display-manager")
 	if os.path.isfile(defaultDm):
 		try:
@@ -76,6 +77,9 @@ def detectDisplayManagers(root: str = "/") -> list[str]:
 		except OSError:
 			pass
 
+	if detected:
+		return detected
+
 	if os.path.isdir(_rootPath(root, "etc/lightdm")):
 		_add("lightdm")
 	if os.path.isdir(_rootPath(root, "etc/gdm")) or os.path.isdir(_rootPath(root, "etc/gdm3")):
@@ -86,29 +90,15 @@ def detectDisplayManagers(root: str = "/") -> list[str]:
 	return detected
 
 
-def _isLightdmGtkEnabled(root: str) -> bool:
-	dropin = _rootPath(root, _LIGHTDM_GTK_DROPIN)
-	if not os.path.isfile(dropin):
-		return False
-	parser = configparser.ConfigParser()
+def _isLightdmEnabled(root: str) -> bool:
 	try:
-		parser.read(dropin, encoding="utf-8")
-		reader = parser.get("greeter", "reader", fallback="")
-		states = parser.get("greeter", "a11y-states", fallback="")
-		return "linda" in reader and "+reader" in states
-	except (OSError, configparser.Error):
-		return False
-
-
-def _isLightdmSlickEnabled(root: str) -> bool:
-	conf = _rootPath(root, _LIGHTDM_SLICK_CONF)
-	if not os.path.isfile(conf):
-		return False
-	parser = configparser.ConfigParser()
-	try:
-		parser.read(conf, encoding="utf-8")
-		return parser.getboolean("Greeter", "screen-reader", fallback=False)
-	except (OSError, configparser.Error, ValueError):
+		with open(_rootPath(root, _LIGHTDM_CONF_DROPIN), encoding="utf-8") as handle:
+			if f"greeter-wrapper=/{_GREETER_WRAPPER}" not in handle.read().splitlines():
+				return False
+		wrapper = _rootPath(root, _GREETER_WRAPPER)
+		with open(wrapper, encoding="utf-8") as handle:
+			return os.access(wrapper, os.X_OK) and handle.read() == _lightdmWrapper(_readerCommand(root))
+	except OSError:
 		return False
 
 
@@ -133,7 +123,7 @@ def isEnabled(root: str = "/") -> bool:
 	if not dms:
 		return False
 	for dm in dms:
-		if dm == "lightdm" and (_isLightdmGtkEnabled(root) or _isLightdmSlickEnabled(root)):
+		if dm == "lightdm" and _isLightdmEnabled(root):
 			return True
 		if dm == "gdm" and _isGdmEnabled(root):
 			return True
@@ -159,49 +149,60 @@ def _removeFile(path: str) -> None:
 		pass
 
 
+def _lightdmWrapper(command: str) -> str:
+	# Run *inside* the distribution wrapper so the greeter and Linda share D-Bus.
+	# Keep the original greeter command and arguments, even if Linda fails.
+	return f"""#!/bin/sh
+if [ "$1" != --linda-session ]; then
+    for session in /usr/lib/lightdm/lightdm-greeter-session /usr/libexec/lightdm-greeter-session; do
+        if [ -x "$session" ]; then
+            exec "$session" "$0" --linda-session "$@"
+        fi
+    done
+    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && command -v dbus-run-session >/dev/null; then
+        exec dbus-run-session -- "$0" --linda-session "$@"
+    fi
+else
+    shift
+fi
+export XDG_SESSION_CLASS=greeter
+unset NO_AT_BRIDGE
+if [ -x {command} ]; then
+    {command} --secure --disable-addons </dev/null &
+    reader=$!
+    export LINDA_GREETER_PID=$reader
+    export PATH="/etc/linda/greeter-bin:$PATH"
+    trap 'kill "$reader" 2>/dev/null || :' EXIT
+    trap 'exit 143' TERM
+    "$@"
+    exit $?
+fi
+exec "$@"
+"""
+
+
 def _configureLightdm(enable: bool, root: str) -> None:
-	gtkDropin = _rootPath(root, _LIGHTDM_GTK_DROPIN)
 	dmDropin = _rootPath(root, _LIGHTDM_CONF_DROPIN)
 	wrapper = _rootPath(root, _GREETER_WRAPPER)
 	orcaShim = _rootPath(root, _GREETER_ORCA_SHIM)
 	if enable:
-		cmd = _readerCommand()
-		_writeFile(gtkDropin, f"[greeter]\nreader={cmd}\na11y-states=+reader\n")
-		_writeFile(orcaShim, f'#!/bin/sh\nexec "{cmd}"\n', mode=0o755)
+		command = _readerCommand(root)
+		_writeFile(wrapper, _lightdmWrapper(command), mode=0o755)
+		# Slick may independently request "orca --replace". Avoid double speech,
+		# but leave its original reader available if Linda has already exited.
 		_writeFile(
-			wrapper,
-			"#!/bin/sh\n"
-			'PATH="/etc/linda/greeter-bin:$PATH"\n'
-			"export PATH\n"
-			"if [ -x /usr/lib/lightdm/lightdm-greeter-session ]; then\n"
-			'    exec /usr/lib/lightdm/lightdm-greeter-session "$@"\n'
-			"fi\n"
-			'exec "$@"\n',
+			orcaShim,
+			'#!/bin/sh\nkill -0 "$LINDA_GREETER_PID" 2>/dev/null && exit 0\n'
+			'PATH=${PATH#*:}\nexec orca "$@"\n',
 			mode=0o755,
 		)
-		_writeFile(dmDropin, "[Seat:*]\ngreeter-wrapper=/etc/linda/greeter-wrapper\n")
+		_writeFile(dmDropin, f"[Seat:*]\ngreeter-wrapper=/{_GREETER_WRAPPER}\n")
 	else:
-		_removeFile(gtkDropin)
 		_removeFile(dmDropin)
 		_removeFile(wrapper)
 		_removeFile(orcaShim)
-
-	slickConf = _rootPath(root, _LIGHTDM_SLICK_CONF)
-	if os.path.isfile(slickConf):
-		parser = configparser.ConfigParser()
-		parser.read(slickConf, encoding="utf-8")
-		if enable:
-			if not parser.has_section("Greeter"):
-				parser.add_section("Greeter")
-			parser.set("Greeter", "screen-reader", "true")
-		elif parser.has_section("Greeter") and parser.has_option("Greeter", "screen-reader"):
-			parser.remove_option("Greeter", "screen-reader")
-		os.makedirs(os.path.dirname(slickConf), mode=0o755, exist_ok=True)
-		tmpPath = f"{slickConf}.tmp.{os.getpid()}"
-		with open(tmpPath, "w", encoding="utf-8") as handle:
-			parser.write(handle)
-		os.chmod(tmpPath, 0o644)
-		os.replace(tmpPath, slickConf)
+	# Remove the previous GTK-only registration. Leave the user's Slick preferences intact.
+	_removeFile(_rootPath(root, _LIGHTDM_GTK_DROPIN))
 
 
 def _configureGdm(enable: bool, root: str) -> None:
@@ -209,7 +210,9 @@ def _configureGdm(enable: bool, root: str) -> None:
 	dropinPath = _rootPath(root, _GDM_DCONF_DROPIN)
 	if enable:
 		if not os.path.isfile(profilePath):
-			_writeFile(profilePath, "user-db:user\nsystem-db:gdm\nfile-db:/usr/share/gdm/greeter-dconf-defaults\n")
+			_writeFile(
+				profilePath, "user-db:user\nsystem-db:gdm\nfile-db:/usr/share/gdm/greeter-dconf-defaults\n"
+			)
 		_writeFile(
 			dropinPath,
 			"[org/gnome/desktop/a11y/applications]\nscreen-reader-enabled=true\n",
@@ -288,7 +291,11 @@ def copySystemConfig(
 		if srcStat.st_uid != expectedOwnerUid:
 			raise PermissionError("Source configuration directory is not owned by the requesting user.")
 
-	destRoot = toPath or xdg.systemConfigDir()
+	if toPath is None:
+		from linuxPlatform import xdg
+
+		toPath = xdg.systemConfigDir()
+	destRoot = toPath
 	realSourceRoot = os.path.realpath(fromPath)
 	parentDir = os.path.dirname(destRoot)
 	os.makedirs(parentDir, mode=0o755, exist_ok=True)
@@ -325,10 +332,8 @@ def copySystemConfig(
 			for filename in files:
 				srcFile = os.path.join(curSourceDir, filename)
 				if os.path.islink(srcFile):
-					log.debug("Skipped symlink while copying systemConfig: %s", srcFile)
 					continue
 				if os.path.splitext(filename)[1].lower() in _EXCLUDED_EXTENSIONS:
-					log.debug("Skipped excluded file while copying systemConfig: %s", srcFile)
 					continue
 				try:
 					fileStat = os.lstat(srcFile)
@@ -354,6 +359,8 @@ def copySystemConfig(
 def copyCurrentConfigToSystem(fromPath: str | None = None) -> None:
 	"""Copy the current user's configuration to the system-wide login screen config."""
 	import NVDAState
+
+	from linuxPlatform import xdg
 
 	src = fromPath or NVDAState.WritePaths.configDir or xdg.userConfigDir()
 	if os.geteuid() == 0:

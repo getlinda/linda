@@ -2,11 +2,24 @@
 
 import os
 import stat
+import subprocess
 from pathlib import Path
 
+import harness
 import pytest
 
-from linuxPlatform import loginScreen, xdg
+loginScreen = harness._loadFile("loginScreen", harness.SOURCE / "linuxPlatform/loginScreen.py")
+xdg = harness._loadFile("xdg", harness.SOURCE / "linuxPlatform/xdg.py")
+
+
+def installReader(root: Path) -> Path:
+	reader = root / "usr/local/bin/linda"
+	reader.parent.mkdir(parents=True)
+	reader.write_text(
+		'#!/bin/sh\necho "$XDG_SESSION_CLASS $* $DBUS_SESSION_BUS_ADDRESS" > started\nexec sleep 5\n'
+	)
+	reader.chmod(0o755)
+	return reader
 
 
 def test_detectAndConfigureLightdmGtk(tmp_path: Path) -> None:
@@ -14,39 +27,55 @@ def test_detectAndConfigureLightdmGtk(tmp_path: Path) -> None:
 	assert loginScreen.detectDisplayManagers(str(tmp_path)) == ["lightdm"]
 	assert not loginScreen.isEnabled(str(tmp_path))
 
+	with pytest.raises(loginScreen.LoginScreenError, match="system-wide"):
+		loginScreen.setEnabled(True, root=str(tmp_path))
+	reader = installReader(tmp_path)
 	loginScreen.setEnabled(True, root=str(tmp_path))
 	assert loginScreen.isEnabled(str(tmp_path))
-	dropin = tmp_path / "etc" / "lightdm" / "lightdm-gtk-greeter.conf.d" / "50-linda.conf"
-	dmDropin = tmp_path / "etc" / "lightdm" / "lightdm.conf.d" / "50-linda.conf"
-	wrapper = tmp_path / "etc" / "linda" / "greeter-wrapper"
-	orcaShim = tmp_path / "etc" / "linda" / "greeter-bin" / "orca"
-	text = dropin.read_text(encoding="utf-8")
-	assert "reader=" in text
-	assert "a11y-states=+reader" in text
-	assert "greeter-wrapper=/etc/linda/greeter-wrapper" in dmDropin.read_text(encoding="utf-8")
-	assert "/etc/linda/greeter-bin" in wrapper.read_text(encoding="utf-8")
-	assert "exec " in orcaShim.read_text(encoding="utf-8")
-
+	wrapper = tmp_path / "etc/linda/greeter-wrapper"
+	assert wrapper.read_text() == loginScreen._lightdmWrapper("/usr/local/bin/linda")
+	wrapper.write_text(loginScreen._lightdmWrapper(str(reader)))
+	subprocess.run(
+		[
+			str(wrapper),
+			"--linda-session",
+			"sh",
+			"-c",
+			"for i in $(seq 100); do [ -s started ] && exit 0; sleep 0.02; done; exit 1",
+		],
+		check=True,
+		cwd=tmp_path,
+		timeout=5,
+	)
+	assert (tmp_path / "started").read_text().strip() == (
+		"greeter --secure --disable-addons " + os.environ["DBUS_SESSION_BUS_ADDRESS"]
+	)
 	loginScreen.setEnabled(False, root=str(tmp_path))
 	assert not loginScreen.isEnabled(str(tmp_path))
-	assert not dropin.exists()
-	assert not dmDropin.exists()
 	assert not wrapper.exists()
-	assert not orcaShim.exists()
+	assert not (tmp_path / "etc/linda/greeter-bin/orca").exists()
 
 
 def test_detectAndConfigureLightdmSlick(tmp_path: Path) -> None:
-	slick = tmp_path / "etc" / "lightdm" / "slick-greeter.conf"
+	slick = tmp_path / "etc/lightdm/slick-greeter.conf"
 	slick.parent.mkdir(parents=True)
-	slick.write_text("[Greeter]\ndraw-user-backgrounds=true\n", encoding="utf-8")
-
+	original = "[Greeter]\n# local settings\nscreen-reader = true\n"
+	slick.write_text(original)
+	legacy = slick.parent / "lightdm-gtk-greeter.conf.d/50-linda.conf"
+	legacy.parent.mkdir()
+	legacy.write_text("[greeter]\nreader=linda\na11y-states=+reader\n")
+	(tmp_path / "etc/gdm3").mkdir()
+	(tmp_path / "etc/X11").mkdir()
+	(tmp_path / "etc/X11/default-display-manager").write_text("/usr/sbin/lightdm")
+	installReader(tmp_path)
+	assert not loginScreen.isEnabled(str(tmp_path))
 	loginScreen.setEnabled(True, root=str(tmp_path))
 	assert loginScreen.isEnabled(str(tmp_path))
-	assert "screen-reader = true" in slick.read_text(encoding="utf-8")
-
+	assert not legacy.exists()
+	assert not (tmp_path / "etc/dconf").exists()
 	loginScreen.setEnabled(False, root=str(tmp_path))
 	assert not loginScreen.isEnabled(str(tmp_path))
-	assert "screen-reader" not in slick.read_text(encoding="utf-8")
+	assert slick.read_text() == original
 
 
 def test_detectAndConfigureGdm(tmp_path: Path) -> None:

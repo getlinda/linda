@@ -93,12 +93,12 @@ jobs:
           - image: debian:13
             artifact: packages-debian
             private: /usr/lib/x86_64-linux-gnu/linda/python
-            install: apt-get update && apt-get install --yes ./linda-python_*.deb ./linda_2*.deb
+            install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
             remove: apt-get purge --yes linda linda-python
           - image: ubuntu:26.04
             artifact: packages-ubuntu
             private: /usr/lib/x86_64-linux-gnu/linda/python
-            install: apt-get update && apt-get install --yes ./linda-python_*.deb ./linda_2*.deb
+            install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
             remove: apt-get purge --yes linda linda-python
           - image: fedora:43
             artifact: packages-rpm

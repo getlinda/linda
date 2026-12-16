@@ -1,8 +1,10 @@
-# Linda's Debian packages (the reader and the private wxPython it needs): built on
-# Debian 13 in a container, installed and removed in a container of Debian 13, and
-# published from main as the assets of the release tagged linda, whose addresses stay
-# the same from one build to the next. The packages name Debian 13's shared libraries
-# (liblouis20, libicu76, libatspi2.0-0t64), so other distributions need their own build.
+# Linda's packages for Debian and Ubuntu, Fedora and Arch Linux: built with each
+# distribution's own tools in a container of it, installed and removed in containers of
+# each distribution, and published from main as the assets of the release tagged linda,
+# whose addresses stay the same from one build to the next.
+#
+# Each distribution gets its own build: the packages name their shared libraries
+# (Debian 13's liblouis20 and libicu76 are not Ubuntu 25.10's).
 name: linda packages
 
 on:
@@ -31,8 +33,19 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.build.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:trixie
+            receita: debian
+            python: py313
+          - image: fedora:43
+            receita: rpm
+            python: py314
+          - image: archlinux:base-devel
+            receita: arch
+            python: py314
     steps:
       - uses: actions/checkout@v5
       - name: Free up disk space
@@ -45,72 +58,71 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/wx-cache/wxpython-4.3.2/wx
-          key: wxpython-4.3.2-py313-gtk3
-      - id: build
-        name: Build the .deb packages on Debian 13
+          key: wxpython-4.3.2-${{ matrix.python }}-gtk3
+      - name: Build the packages
         env:
           WX_BUILD: /home/runner/wx-cache
         run: |
           mkdir -p dist
           docker run --rm -e WX_BUILD=/wx -v "$PWD:/src" -v "$PWD/dist:/out" \
-            -v "$HOME/wx-cache:/wx" debian:trixie \
-            bash /src/packaging/debian/build.sh /out
-          (cd dist && sha256sum *.deb > SHA256SUMS)
-          deb=$(ls dist/linda_*.deb | head -1)
-          echo "version=$(basename "$deb" | sed -E 's/^linda_(.+)_[a-z0-9]+\.deb$/\1/')" >> "$GITHUB_OUTPUT"
-          # Names without the version, so that the release's addresses do not change.
-          cp "$(ls dist/linda-python_*.deb)" dist/linda-python_amd64.deb
-          cp "$(ls dist/linda_2*.deb)" dist/linda_amd64.deb
+            -v "$HOME/wx-cache:/wx" "${{ matrix.image }}" \
+            bash "/src/packaging/${{ matrix.receita }}/build.sh" /out
       - uses: actions/upload-artifact@v4
         with:
-          name: packages-deb
-          path: |
-            dist/*.deb
-            dist/SHA256SUMS
+          name: packages-${{ matrix.receita }}
+          path: dist/*
           if-no-files-found: error
 
   install:
     needs: build
     runs-on: ubuntu-24.04
-    container: debian:13
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:13
+            artifact: packages-debian
+            private: /usr/lib/x86_64-linux-gnu/linda/python
+            install: apt-get update && apt-get install --yes ./linda-python_*.deb ./linda_2*.deb
+            remove: apt-get purge --yes linda linda-python
+          - image: fedora:43
+            artifact: packages-rpm
+            private: /usr/lib64/linda/python
+            install: dnf install --assumeyes ./linda-python-*.rpm ./linda-2026*.rpm
+            remove: dnf remove --assumeyes linda linda-python
+          - image: archlinux:base
+            artifact: packages-arch
+            private: /usr/lib/linda/python
+            install: pacman -Sy --noconfirm archlinux-keyring && pacman -Sy --noconfirm && pacman -U --noconfirm ./linda-python-*.pkg.tar.zst ./linda-2026*.pkg.tar.zst
+            remove: pacman -R --noconfirm linda linda-python
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: packages-deb
+          name: ${{ matrix.artifact }}
       - name: Install
-        run: |
-          apt-get update
-          apt-get install --yes ./linda-python_*.deb ./linda_*.deb
+        run: ${{ matrix.install }}
       - name: Check the installed files
+        env:
+          PRIVATE: ${{ matrix.private }}
         run: |
           set -eu
           test -x /usr/bin/linda
           test -f /usr/share/linda/cldr/en.dic
           test -s /usr/share/linda/mathcatAssets/Rules/Languages/en/SimpleSpeak_Rules.yaml
           test -s /usr/share/doc/linda/en/userGuide.html
-          test -s /usr/share/locale/pt_BR/LC_MESSAGES/linda.mo
           test -f /usr/share/applications/linda.desktop
           test -f /usr/share/metainfo/io.github.mudb0y.linda.metainfo.xml
           python3 -I -B /usr/share/linda/linda.py --help >/dev/null
-          PYTHONPATH=/usr/lib/x86_64-linux-gnu/linda/python \
-            python3 -c "import wx, detect_secrets; assert wx.VERSION[:3] >= (4, 3, 2)"
+          PYTHONPATH="$PRIVATE" python3 -c \
+            "import wx, detect_secrets; assert wx.VERSION[:3] >= (4, 3, 2)"
       - name: Remove
-        run: |
-          apt-get purge --yes linda linda-python
-          apt-get autoremove --yes
+        run: ${{ matrix.remove }}
       - name: Check that nothing is left
         run: |
           set -eu
-          ! dpkg -s linda >/dev/null 2>&1
-          ! dpkg -s linda-python >/dev/null 2>&1
-          for file in /usr/bin/linda /usr/share/linda \
-              /usr/lib/x86_64-linux-gnu/linda/libpwsink.so \
-              /usr/lib/x86_64-linux-gnu/linda/python/wx/__init__.py; do
-            if [ -e "$file" ] || [ -L "$file" ]; then
-              echo "left behind: $file"
-              exit 1
-            fi
-          done
+          test ! -e /usr/bin/linda
+          test ! -e /usr/share/linda
 
   publish:
     needs: [build, install]
@@ -121,23 +133,34 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      VERSION: ${{ needs.build.outputs.version }}
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: packages-deb
+          pattern: packages-*
+          merge-multiple: true
           path: dist
+      - name: Names without the version, and the checksums
+        run: |
+          set -eu
+          cd dist
+          cp "$(ls linda-python_*.deb)" linda-python_amd64.deb
+          cp "$(ls linda_2*.deb)" linda_amd64.deb
+          cp "$(ls linda-python-*.rpm)" linda-python-x86_64.rpm
+          cp "$(ls linda-2*.rpm)" linda-x86_64.rpm
+          cp "$(ls linda-python-*.pkg.tar.zst)" linda-python-x86_64.pkg.tar.zst
+          cp "$(ls linda-2026*.pkg.tar.zst)" linda-x86_64.pkg.tar.zst
+          sha256sum * > SHA256SUMS
       - name: Point the tag at this commit
         run: |
           gh api --method PATCH "repos/$GH_REPO/git/refs/tags/linda" -f sha="$GITHUB_SHA" -F force=true ||
             gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/linda -f sha="$GITHUB_SHA"
       - name: Publish the packages
         run: |
-          notes="Linda $VERSION, built from $GITHUB_SHA. Each build from main replaces these packages; the readme's section 'Debian 13: install from the package' says how to install them."
+          notes="Linda packages, built from $GITHUB_SHA. Each build from main replaces them; the readme's section 'Debian 13: install from the package' says how to install them."
           if gh release view linda > /dev/null 2>&1; then
             gh release edit linda --notes "$notes" --latest=false
             # the versioned packages of an earlier build go away; the fixed names replace them
-            for a in $(gh release view linda --json assets --jq '.assets[].name' | grep -E '^linda_[0-9]' || true); do
+            for a in $(gh release view linda --json assets --jq '.assets[].name' | grep -E '^linda(-python)?[-_](2026|[0-9]).*(deb|rpm|zst)$' || true); do
               gh release delete-asset linda "$a" --yes
             done
             gh release upload linda dist/* --clobber

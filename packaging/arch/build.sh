@@ -128,7 +128,7 @@ empacotar() {
   (cd "$1" && bsdtar -cf - .PKGINFO usr | zstd -q -o "$2" -)
 }
 
-escrever_pkginfo "$PKG_PY" linda-python 4.3.2-1 "Private Python modules for the Linda screen reader (wxPython 4.3.2, detect-secrets)" python python-numpy python-pillow python-yaml python-six
+escrever_pkginfo "$PKG_PY" linda-python 4.3.2-1 "Private Python modules for the Linda screen reader (wxPython 4.3.2, detect-secrets)" python python-numpy python-pillow python-yaml python-six $(lib_depends "$PKG_PY")
 empacotar "$PKG_PY" "$OUT/linda-python-4.3.2-1-$ARCH_PKG.pkg.tar.zst"
 log "linda-python-4.3.2-1-$ARCH_PKG.pkg.tar.zst pronto"
 

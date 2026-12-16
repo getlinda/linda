@@ -15,11 +15,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${1:-$SRC/dist}"
 WORK="${LINDA_DEB_WORK:-/tmp/linda-debian-build}"
-ARCH="$(dpkg --print-architecture)"
-MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
 PY="/usr/bin/python3.13"
-PRIVATE="/usr/lib/$MULTIARCH/linda/python"
-ESPEAK_DATA="/usr/lib/$MULTIARCH/espeak-ng-data"
 WX_SRC="${WX_BUILD:-$WORK/wx}/wxpython-4.3.2"
 DS_SRC="$WORK/detect_secrets-1.5.0"
 MAINTAINER="Linda contributors <https://github.com/getlinda/linda>"
@@ -51,6 +47,11 @@ apt-get install -y -qq --no-install-recommends \
   libx11-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxss-dev \
   python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3
 
+ARCH="$(dpkg --print-architecture)"
+MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+PRIVATE="/usr/lib/$MULTIARCH/linda/python"
+ESPEAK_DATA="/usr/lib/$MULTIARCH/espeak-ng-data"
+
 # Rust 1.89 or newer: Debian 13 ships 1.85, so use rustup where it is older.
 need_rust=1
 if command -v cargo >/dev/null 2>&1; then
@@ -67,10 +68,14 @@ if [ "$need_rust" = 1 ]; then
 fi
 log "rustc $(rustc --version) / cargo $(cargo --version)"
 
+# The Meson build runs cargo with --offline: fetch the crates engine/Cargo.lock locks first.
+log "baixando as crates do Cargo (engine/Cargo.lock)"
+cargo fetch --locked --manifest-path "$SRC/engine/Cargo.toml"
+
 # The user guide's builder needs lxml and the Markdown extensions, build-time only.
 log "instalando as dependências de build da documentação (pip)"
 "$PY" -m pip install --break-system-packages --ignore-installed -q \
-  lxml markdown-link-attr-modifier mdx-gh-links mdx-truly-sane-lists pymdown-extensions
+  lxml l2m4m==1.0.4 markdown-link-attr-modifier mdx-gh-links mdx-truly-sane-lists pymdown-extensions
 
 # ---------------------------------------------------------------- linda-python
 log "baixando os fontes do wxPython 4.3.2 e do detect-secrets 1.5.0"
@@ -113,8 +118,13 @@ lib_depends() {
   find "$root" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \) -print0 \
     | xargs -0 -r ldd 2>/dev/null | awk '/=> \//{print $3}' | sort -u \
     | while read -r lib; do
-        dpkg -S "$lib" 2>/dev/null | head -1 | cut -d: -f1
-      done | sort -u | grep -v -E '^(linda|linda-python)$' | paste -sd, -
+        pkg="$(dpkg -S "$lib" 2>/dev/null | head -1 | cut -d: -f1 || true)"
+        if [ -z "$pkg" ]; then
+          # merged-/usr systems report /lib/... and dpkg records /usr/lib/...
+          pkg="$(dpkg -S "/usr$lib" 2>/dev/null | head -1 | cut -d: -f1 || true)"
+        fi
+        if [ -n "$pkg" ]; then printf '%s\n' "$pkg"; fi
+      done | sort -u | grep -v -E '^(linda|linda-python)$' | paste -sd, - || true
 }
 mk_control() {
   local stage="$1" pkg="$2" version="$3" depends="$4" recommends="$5" desc="$6"
@@ -182,7 +192,7 @@ find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
-L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, unicode-cldr-core"
+L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, liblouis2, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu76, libatspi2.0-0t64"
 [ -n "$L_LIBS" ] && L_DEPS="$L_DEPS, $L_LIBS"
 mk_control "$STAGE" linda "$DEB_VERSION" "$L_DEPS" "linda-keyd, python3-brlapi, python3-pywayland" \
   "Linux screen reader based on NVDA. Linda reads the Linux desktop with speech and braille."

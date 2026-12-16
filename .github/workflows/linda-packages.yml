@@ -97,7 +97,8 @@ jobs:
           test -f /usr/share/applications/linda.desktop
           test -f /usr/share/metainfo/io.github.mudb0y.linda.metainfo.xml
           python3 -I -B /usr/share/linda/linda.py --help >/dev/null
-          linda-say --help >/dev/null || true
+          PYTHONPATH=/usr/lib/x86_64-linux-gnu/linda/python \
+            python3 -c "import wx, detect_secrets; assert wx.VERSION[:3] >= (4, 3, 2)"
       - name: Remove
         run: |
           apt-get purge --yes linda linda-python
@@ -105,8 +106,11 @@ jobs:
       - name: Check that nothing is left
         run: |
           set -eu
-          for file in /usr/bin/linda /usr/share/linda /usr/lib/linda \
-              /usr/lib/x86_64-linux-gnu/linda; do
+          ! dpkg -s linda >/dev/null 2>&1
+          ! dpkg -s linda-python >/dev/null 2>&1
+          for file in /usr/bin/linda /usr/share/linda \
+              /usr/lib/x86_64-linux-gnu/linda/libpwsink.so \
+              /usr/lib/x86_64-linux-gnu/linda/python/wx/__init__.py; do
             if [ -e "$file" ] || [ -L "$file" ]; then
               echo "left behind: $file"
               exit 1

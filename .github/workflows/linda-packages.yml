@@ -1,0 +1,143 @@
+# Linda's Debian packages (the reader and the private wxPython it needs): built on
+# Debian 13 in a container, installed and removed in containers of Debian 13 and
+# Ubuntu 25.10 (the distributions that ship Python 3.13), and published from main as
+# the assets of the release tagged linda, whose addresses stay the same from one build
+# to the next.
+name: linda packages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - meson.build
+      - meson.options
+      - source/**
+      - engine/**
+      - linux/**
+      - packaging/**
+      - tools/**
+      - user_docs/**
+      - .github/workflows/linda-packages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A run publishing while another replaces the same assets could leave a mixed set.
+concurrency:
+  group: linda-packages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+            /opt/google/chrome /usr/local/share/chromium || true
+          df -h /
+      - name: Cache the wxPython build
+        uses: actions/cache@v4
+        with:
+          path: ~/wx-cache/wxpython-4.3.2/wx
+          key: wxpython-4.3.2-py313-gtk3
+      - id: build
+        name: Build the .deb packages on Debian 13
+        env:
+          WX_BUILD: /home/runner/wx-cache
+        run: |
+          mkdir -p dist
+          docker run --rm -e WX_BUILD=/wx -v "$PWD:/src" -v "$PWD/dist:/out" \
+            -v "$HOME/wx-cache:/wx" debian:trixie \
+            bash /src/packaging/debian/build.sh /out
+          (cd dist && sha256sum *.deb > SHA256SUMS)
+          deb=$(ls dist/linda_*.deb | head -1)
+          echo "version=$(basename "$deb" | sed -E 's/^linda_(.+)_[a-z0-9]+\.deb$/\1/')" >> "$GITHUB_OUTPUT"
+          # Names without the version, so that the release's addresses do not change.
+          cp "$(ls dist/linda-python_*.deb)" dist/linda-python_amd64.deb
+          cp "$(ls dist/linda_2*.deb)" dist/linda_amd64.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-deb
+          path: |
+            dist/*.deb
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  install:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    continue-on-error: ${{ matrix.image == 'ubuntu:25.10' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian:13, ubuntu:25.10]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-deb
+      - name: Install
+        run: |
+          apt-get update
+          apt-get install --yes ./linda-python_*.deb ./linda_*.deb
+      - name: Check the installed files
+        run: |
+          set -eu
+          test -x /usr/bin/linda
+          test -f /usr/share/linda/cldr/en.dic
+          test -s /usr/share/linda/mathcatAssets/Rules/Languages/en/SimpleSpeak_Rules.yaml
+          test -s /usr/share/doc/linda/en/userGuide.html
+          test -s /usr/share/locale/pt_BR/LC_MESSAGES/linda.mo
+          test -f /usr/share/applications/linda.desktop
+          test -f /usr/share/metainfo/io.github.mudb0y.linda.metainfo.xml
+          python3 -I -B /usr/share/linda/linda.py --help >/dev/null
+          linda-say --help >/dev/null || true
+      - name: Remove
+        run: |
+          apt-get purge --yes linda linda-python
+          apt-get autoremove --yes
+      - name: Check that nothing is left
+        run: |
+          set -eu
+          for file in /usr/bin/linda /usr/share/linda /usr/lib/linda \
+              /usr/lib/x86_64-linux-gnu/linda; do
+            if [ -e "$file" ] || [ -L "$file" ]; then
+              echo "left behind: $file"
+              exit 1
+            fi
+          done
+
+  publish:
+    needs: [build, install]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-deb
+          path: dist
+      - name: Point the tag at this commit
+        run: |
+          gh api --method PATCH "repos/$GH_REPO/git/refs/tags/linda" -f sha="$GITHUB_SHA" -F force=true ||
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/linda -f sha="$GITHUB_SHA"
+      - name: Publish the packages
+        run: |
+          notes="Linda $VERSION, built from $GITHUB_SHA. Each build from main replaces these packages; the readme's section 'Installing on Debian and Ubuntu' says how to install them."
+          if gh release view linda > /dev/null 2>&1; then
+            gh release edit linda --notes "$notes" --latest=false
+            gh release upload linda dist/* --clobber
+          else
+            gh release create linda dist/* --title "Linda packages" --notes "$notes" --latest=false
+          fi

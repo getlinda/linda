@@ -197,7 +197,7 @@ find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
-L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, liblouis2, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu76, libatspi2.0-0t64"
+L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, liblouis20, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu76, libatspi2.0-0t64"
 [ -n "$L_LIBS" ] && L_DEPS="$L_DEPS, $L_LIBS"
 mk_control "$STAGE" linda "$DEB_VERSION" "$L_DEPS" "linda-keyd, python3-brlapi, python3-pywayland" \
   "Linux screen reader based on NVDA. Linda reads the Linux desktop with speech and braille."

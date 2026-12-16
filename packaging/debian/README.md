@@ -16,6 +16,6 @@ The script installs the build dependencies with apt (from `python3-nh3` and `uni
 
 `WX_BUILD` names a directory where the script keeps (and reuses) the wxPython source and its compiled `wx` package, so a second build does not compile wxPython again; `LINDA_DEB_WORK` names the working directory (default `/tmp/linda-debian-build`).
 
-The workflow in `.github/workflows/linda-packages.yml` runs this on Debian 13, installs and removes the packages in containers of Debian 13 and Ubuntu 25.10, and publishes them on the release tagged `linda`.
+The workflow in `.github/workflows/linda-packages.yml` runs this on Debian 13, installs and removes the packages in a container of Debian 13, and publishes them on the release tagged `linda`. The packages name Debian 13's shared libraries (`liblouis20`, `libicu76`, `libatspi2.0-0t64`), so other distributions need their own build.
 
 The openSUSE Tumbleweed recipes under `packaging/obs` follow the same idea with the distribution's own RPM tools.

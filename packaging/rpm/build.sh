@@ -44,7 +44,7 @@ dnf install -y -q \
   libXScrnSaver-devel xorg-x11-server-Xvfb \
   python3-lxml python3-pyserial python3-url-normalize python3-xkbcommon \
   python3-xlib python3-regex python3-pyphen python3-markdown python3-nh3 \
-  m4 autoconf automake libtool liblouis-data python3-brlapi
+  m4 autoconf automake libtool python3-brlapi
 
 LIBDIR="$(rpm --eval '%{_libdir}')"          # /usr/lib64
 PRIVATE="$LIBDIR/linda/python"

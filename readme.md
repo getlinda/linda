@@ -189,9 +189,9 @@ services.linda-keyd.allowedGroup = "linda";
 users.groups.linda = { };
 ```
 
-### Debian 13: install from the package
+### Debian 13, Ubuntu 26.04: install from the package
 
-For Debian 13, the release tagged `linda` carries two `.deb` packages, built on Debian 13 by the workflow in `.github/workflows/linda-packages.yml`: the reader and the private wxPython 4.3.2 and detect-secrets modules it needs. On an Intel or AMD machine, download them and install them with apt, which brings the Python modules and libraries they depend on.
+For Debian 13 and Ubuntu 26.04, the release tagged `linda` carries two `.deb` packages, built on Debian 13 and on Ubuntu 26.04 by the workflow in `.github/workflows/linda-packages.yml`: the reader and the private wxPython 4.3.2 and detect-secrets modules it needs. On an Intel or AMD machine, download them and install them with apt, which brings the Python modules and libraries they depend on.
 
 ```
 curl -fLO https://github.com/getlinda/linda/releases/download/linda/linda-python_amd64.deb

@@ -47,6 +47,8 @@ apt-get install -y -qq --no-install-recommends \
   libx11-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxss-dev \
   python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3
 
+git config --global --add safe.directory "$SRC" >/dev/null 2>&1 || true
+
 ARCH="$(dpkg --print-architecture)"
 MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
 PRIVATE="/usr/lib/$MULTIARCH/linda/python"

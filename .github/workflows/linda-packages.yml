@@ -1,8 +1,8 @@
 # Linda's Debian packages (the reader and the private wxPython it needs): built on
-# Debian 13 in a container, installed and removed in containers of Debian 13 and
-# Ubuntu 25.10 (the distributions that ship Python 3.13), and published from main as
-# the assets of the release tagged linda, whose addresses stay the same from one build
-# to the next.
+# Debian 13 in a container, installed and removed in a container of Debian 13, and
+# published from main as the assets of the release tagged linda, whose addresses stay
+# the same from one build to the next. The packages name Debian 13's shared libraries
+# (liblouis20, libicu76, libatspi2.0-0t64), so other distributions need their own build.
 name: linda packages
 
 on:
@@ -72,12 +72,7 @@ jobs:
   install:
     needs: build
     runs-on: ubuntu-24.04
-    container: ${{ matrix.image }}
-    continue-on-error: ${{ matrix.image == 'ubuntu:25.10' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        image: [debian:13, ubuntu:25.10]
+    container: debian:13
     steps:
       - uses: actions/download-artifact@v4
         with:

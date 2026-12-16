@@ -120,11 +120,11 @@ jobs:
         env:
           PRIVATE: ${{ matrix.private }}
         run: |
-          set -eu
+          set -eux
           test -x /usr/bin/linda
           test -f /usr/share/linda/cldr/en.dic
           test -s /usr/share/linda/mathcatAssets/Rules/Languages/en/SimpleSpeak_Rules.yaml
-          test -s /usr/share/linda/doc/en/userGuide.html
+          test -s /usr/share/doc/linda/en/userGuide.html
           test -f /usr/share/applications/linda.desktop
           test -f /usr/share/metainfo/io.github.mudb0y.linda.metainfo.xml
           python3 -I -B /usr/share/linda/linda.py --help >/dev/null

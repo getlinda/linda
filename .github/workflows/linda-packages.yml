@@ -61,7 +61,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/wx-cache/wxpython-4.3.2/wx
-          key: wxpython-4.3.2-${{ matrix.python }}-gtk3
+          # por distribuição: o wx compila contra as bibliotecas dela (o
+          # libjpeg.so.8 do Ubuntu não existe no Fedora)
+          key: wxpython-4.3.2-${{ matrix.python }}-${{ matrix.receita }}-${{ matrix.image }}-gtk3
       - name: Build the packages
         env:
           WX_BUILD: /home/runner/wx-cache

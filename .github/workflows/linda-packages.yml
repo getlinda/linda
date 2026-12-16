@@ -133,9 +133,13 @@ jobs:
             gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/linda -f sha="$GITHUB_SHA"
       - name: Publish the packages
         run: |
-          notes="Linda $VERSION, built from $GITHUB_SHA. Each build from main replaces these packages; the readme's section 'Installing on Debian and Ubuntu' says how to install them."
+          notes="Linda $VERSION, built from $GITHUB_SHA. Each build from main replaces these packages; the readme's section 'Debian 13: install from the package' says how to install them."
           if gh release view linda > /dev/null 2>&1; then
             gh release edit linda --notes "$notes" --latest=false
+            # the versioned packages of an earlier build go away; the fixed names replace them
+            for a in $(gh release view linda --json assets --jq '.assets[].name' | grep -E '^linda_[0-9]' || true); do
+              gh release delete-asset linda "$a" --yes
+            done
             gh release upload linda dist/* --clobber
           else
             gh release create linda dist/* --title "Linda packages" --notes "$notes" --latest=false

@@ -67,11 +67,12 @@ if [ ! -d "$WX_SRC" ]; then
   (cd "$(dirname "$WX_SRC")" && curl -fsSLO https://files.pythonhosted.org/packages/source/w/wxpython/wxpython-4.3.2.tar.gz \
     && tar xzf wxpython-4.3.2.tar.gz)
 fi
-if ! compgen -G "$WX_SRC/wx/_core*.so" >/dev/null; then
+if compgen -G "$WX_SRC/wx/_core*.so" >/dev/null && \
+        (cd "$WX_SRC" && PYTHONPATH="$WX_SRC" "$PY" -c "import wx" >/dev/null 2>&1); then
+  log "reaproveitando o wxPython já compilado em $WX_SRC"
+else
   log "compilando o wxPython 4.3.2 (wxWidgets 3.3.4 embutido, GTK3)"
   (cd "$WX_SRC" && DEFAULT_wxUSE_APPINDICATOR=no "$PY" build.py --jobs="$(nproc)" --gtk3 build)
-else
-  log "reaproveitando o wxPython já compilado em $WX_SRC"
 fi
 compgen -G "$WX_SRC/wx/_core*.so" >/dev/null || {
   echo "build.sh: error: wxPython was not built: $WX_SRC/wx has no _core extension" >&2

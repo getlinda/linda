@@ -131,15 +131,21 @@ jobs:
           test -f /usr/share/applications/linda.desktop
           test -f /usr/share/metainfo/io.github.mudb0y.linda.metainfo.xml
           python3 -I -B /usr/share/linda/linda.py --help >/dev/null
-          PYTHONPATH="$PRIVATE" python3 -c \
+          PYTHONPATH="$PRIVATE" python3 -B -c \
             "import wx, detect_secrets; assert wx.VERSION[:3] >= (4, 3, 2)"
       - name: Remove
         run: ${{ matrix.remove }}
       - name: Check that nothing is left
         run: |
           set -eu
-          test ! -e /usr/bin/linda
-          test ! -e /usr/share/linda
+          # só arquivos: diretórios vazios e __pycache__ de execução ficam
+          sobra=$(find /usr/bin/linda /usr/share/linda /usr/lib/linda \
+            /usr/lib64/linda /usr/lib/x86_64-linux-gnu/linda -type f 2>/dev/null \
+            | head -5 | tr '\n' ' ')
+          if [ -n "$sobra" ]; then
+            echo "left behind: $sobra"
+            exit 1
+          fi
 
   publish:
     needs: [build, install]

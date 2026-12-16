@@ -35,7 +35,7 @@ dnf install -y -q \
   python3-configobj python3-cryptography python3-gobject \
   gtk3 at-spi2-core at-spi2-core-devel \
   liblouis liblouis-devel python3-louis espeak-ng-devel pipewire-devel \
-  libicu-devel cldr-emoji-annotation rust \
+  libicu-devel cldr-emoji-annotation rust cargo \
   gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel \
   sdl2-compat-devel mesa-libGLU-devel mesa-libGL-devel libXinerama-devel \
   libXtst-devel libXxf86vm-devel libSM-devel libnotify-devel libjpeg-turbo-devel \

@@ -99,6 +99,8 @@ jobs:
             artifact: packages-ubuntu
             private: /usr/lib/x86_64-linux-gnu/linda/python
             install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
+            # a imagem do Ubuntu tira /usr/share/doc/* e as traduções pelo dpkg.cfg
+            preparar: rm -f /etc/dpkg/dpkg.cfg.d/excludes
             remove: apt-get purge --yes linda linda-python
           - image: fedora:43
             artifact: packages-rpm
@@ -117,6 +119,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.artifact }}
+      - name: Prepare
+        if: matrix.preparar != ''
+        run: ${{ matrix.preparar }}
       - name: Install
         run: ${{ matrix.install }}
       - name: Check the installed files

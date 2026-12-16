@@ -24,7 +24,7 @@ WX_SRC="${WX_BUILD:-$WORK/wx}/wxpython-4.3.2"
 DS_SRC="$WORK/detect_secrets-1.5.0"
 PRIVATE="/usr/lib/linda/python"
 ARCH_PKG="x86_64"
-PACOTES="meson ninja gcc pkgconf gettext git curl tar xz which zstd libarchive python python-pip python-setuptools cython python-numpy python-pillow python-yaml python-six python-requests python-configobj python-cryptography python-gobject gtk3 at-spi2-core liblouis espeak-ng pipewire icu unicode-cldr rust clang webkit2gtk-4.1 gstreamer gst-plugins-base sdl2-compat glu mesa libxinerama libxtst libxxf86vm libsm libnotify libjpeg-turbo libpng libtiff libwebp pcre2 expat wayland wayland-protocols libsecret libxss python-markdown python-pyphen python-regex python-pyserial python-xlib hicolor-icon-theme"
+PACOTES="meson ninja gcc pkgconf gettext git curl tar xz which zstd libarchive python python-pip python-setuptools cython python-numpy python-pillow python-yaml python-six python-requests python-configobj python-cryptography python-gobject gtk3 at-spi2-core liblouis espeak-ng pipewire icu unicode-cldr rust clang webkit2gtk-4.1 gstreamer gst-plugins-base sdl2-compat glu mesa libxinerama libxtst libxxf86vm libsm libnotify libjpeg-turbo libpng libtiff libwebp pcre2 expat wayland wayland-protocols libsecret libxss python-markdown python-pyphen python-regex python-pyserial python-xlib hicolor-icon-theme m4 autoconf automake libtool brltty python-brltty"
 
 log() { printf '== %s\n' "$*"; }
 
@@ -70,6 +70,12 @@ rm -rf "$PKG_PY"
 mkdir -p "$PKG_PY$PRIVATE"
 cp -a "$WX_SRC/wx" "$PKG_PY$PRIVATE/"
 cp -a "$DS_SRC/detect_secrets" "$PKG_PY$PRIVATE/"
+
+# liblouis 3.40 and its bindings: the distribution's 3.33 bindings have no
+# getTableInfo, so braille would fall back to the interface language.
+LOUIS_VERSION="3.40.0"
+"$SRC/packaging/liblouis-private.sh" "$WORK" "$PRIVATE" "$PY" "$LOUIS_VERSION"
+cp -a "$PRIVATE/louis" "$PRIVATE/liblouis.so.20" "$PKG_PY$PRIVATE/"
 for d in schedule url_normalize xkbcommon nh3; do
   if [ -d "$WORK/extras/$d" ]; then
     cp -a "$WORK/extras/$d" "$PKG_PY$PRIVATE/"

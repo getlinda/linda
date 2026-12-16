@@ -15,7 +15,10 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${1:-$SRC/dist}"
 WORK="${LINDA_DEB_WORK:-/tmp/linda-debian-build}"
-PY="/usr/bin/python3.13"
+# The distribution's Python (Debian 13: 3.13, Ubuntu 26.04: 3.14); LINDA_PYTHON
+# picks another one by path.
+PY="${LINDA_PYTHON:-$(ls /usr/bin/python3.[0-9]* 2>/dev/null | grep -E '/python3\.[0-9]+$' | sort -V | tail -1 || true)}"
+PY="${PY:-/usr/bin/python3}"
 WX_SRC="${WX_BUILD:-$WORK/wx}/wxpython-4.3.2"
 DS_SRC="$WORK/detect_secrets-1.5.0"
 MAINTAINER="Linda contributors <https://github.com/getlinda/linda>"

@@ -103,12 +103,15 @@ jobs:
           - image: fedora:43
             artifact: packages-rpm
             private: /usr/lib64/linda/python
-            install: dnf install --assumeyes ./linda-python-*.rpm ./linda-2026*.rpm
+            install: dnf install --assumeyes --setopt=tsflags= ./linda-python-*.rpm ./linda-2026*.rpm
             remove: dnf remove --assumeyes linda linda-python
           - image: archlinux:base
             artifact: packages-arch
             private: /usr/lib/linda/python
-            install: pacman -Sy --noconfirm archlinux-keyring && pacman -Sy --noconfirm && pacman -U --noconfirm ./linda-python-*.pkg.tar.zst ./linda-2026*.pkg.tar.zst
+            install: >-
+              pacman -Sy --noconfirm archlinux-keyring && pacman -Sy --noconfirm &&
+              sed -i -E 's|^NoExtract.*usr/share/doc.*|NoExtract = usr/share/help/* !usr/share/help/en* !usr/share/help/C/* usr/share/gtk-doc/html/*|' /etc/pacman.conf &&
+              pacman -U --noconfirm ./linda-python-*.pkg.tar.zst ./linda-2026*.pkg.tar.zst
             remove: pacman -R --noconfirm linda linda-python
     steps:
       - uses: actions/download-artifact@v4

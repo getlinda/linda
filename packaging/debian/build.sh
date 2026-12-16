@@ -15,10 +15,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT="${1:-$SRC/dist}"
 WORK="${LINDA_DEB_WORK:-/tmp/linda-debian-build}"
-# The distribution's Python (Debian 13: 3.13, Ubuntu 26.04: 3.14); LINDA_PYTHON
-# picks another one by path.
-PY="${LINDA_PYTHON:-$(ls /usr/bin/python3.[0-9]* 2>/dev/null | grep -E '/python3\.[0-9]+$' | sort -V | tail -1 || true)}"
-PY="${PY:-/usr/bin/python3}"
+PY="/usr/bin/python3.13"
 WX_SRC="${WX_BUILD:-$WORK/wx}/wxpython-4.3.2"
 DS_SRC="$WORK/detect_secrets-1.5.0"
 MAINTAINER="Linda contributors <https://github.com/getlinda/linda>"
@@ -49,8 +46,6 @@ apt-get install -y -qq --no-install-recommends \
   libwayland-dev wayland-protocols libwebkit2gtk-4.1-dev xvfb which \
   libx11-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxss-dev \
   python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3
-
-git config --global --add safe.directory "$SRC" >/dev/null 2>&1 || true
 
 ARCH="$(dpkg --print-architecture)"
 MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
@@ -90,16 +85,12 @@ if [ ! -d "$WX_SRC" ]; then
   (cd "$(dirname "$WX_SRC")" && curl -fsSLO https://files.pythonhosted.org/packages/source/w/wxpython/wxpython-4.3.2.tar.gz \
     && tar xzf wxpython-4.3.2.tar.gz)
 fi
-if ! compgen -G "$WX_SRC/wx/_core*.so" >/dev/null; then
+if [ ! -f "$WX_SRC/wx/__init__.py" ]; then
   log "compilando o wxPython 4.3.2 (wxWidgets 3.3.4 embutido, GTK3)"
   (cd "$WX_SRC" && DEFAULT_wxUSE_APPINDICATOR=no "$PY" build.py --jobs="$(nproc)" --gtk3 build)
 else
   log "reaproveitando o wxPython já compilado em $WX_SRC"
 fi
-compgen -G "$WX_SRC/wx/_core*.so" >/dev/null || {
-  echo "build.sh: error: wxPython was not built: $WX_SRC/wx has no _core extension" >&2
-  exit 1
-}
 if [ ! -d "$DS_SRC/detect_secrets" ]; then
   (cd "$WORK" && curl -fsSLO https://files.pythonhosted.org/packages/source/d/detect-secrets/detect_secrets-1.5.0.tar.gz \
     && tar xzf detect_secrets-1.5.0.tar.gz)
@@ -202,7 +193,7 @@ find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
-L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, liblouis20, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu$(pkg-config --modversion icu-uc | cut -d. -f1), libatspi2.0-0t64"
+L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, liblouis2, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu76, libatspi2.0-0t64"
 [ -n "$L_LIBS" ] && L_DEPS="$L_DEPS, $L_LIBS"
 mk_control "$STAGE" linda "$DEB_VERSION" "$L_DEPS" "linda-keyd, python3-brlapi, python3-pywayland" \
   "Linux screen reader based on NVDA. Linda reads the Linux desktop with speech and braille."

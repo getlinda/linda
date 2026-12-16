@@ -43,7 +43,8 @@ dnf install -y -q \
   mesa-libgbm-devel wayland-devel wayland-protocols-devel libsecret-devel \
   libXScrnSaver-devel xorg-x11-server-Xvfb \
   python3-lxml python3-pyserial python3-url-normalize python3-xkbcommon \
-  python3-xlib python3-regex python3-pyphen python3-markdown python3-nh3
+  python3-xlib python3-regex python3-pyphen python3-markdown python3-nh3 \
+  m4 autoconf automake libtool liblouis-data python3-brlapi
 
 LIBDIR="$(rpm --eval '%{_libdir}')"          # /usr/lib64
 PRIVATE="$LIBDIR/linda/python"
@@ -89,6 +90,12 @@ rm -rf "$STAGE_PY"
 mkdir -p "$STAGE_PY$PRIVATE" "$STAGE_PY/usr/share/licenses/linda-python"
 cp -a "$WX_SRC/wx" "$STAGE_PY$PRIVATE/"
 cp -a "$DS_SRC/detect_secrets" "$STAGE_PY$PRIVATE/"
+
+# liblouis 3.40 and its bindings: the distribution's 3.33 bindings have no
+# getTableInfo, so braille would fall back to the interface language.
+LOUIS_VERSION="3.40.0"
+"$SRC/packaging/liblouis-private.sh" "$WORK" "$PRIVATE" "$PY" "$LOUIS_VERSION"
+cp -a "$PRIVATE/louis" "$PRIVATE/liblouis.so.20" "$STAGE_PY$PRIVATE/"
 cp -a "$WORK/schedule/schedule" "$STAGE_PY$PRIVATE/"
 # Same pruning the openSUSE recipe does: no development symlinks, headers, tests
 # or build leftovers; the Python files are imported, never run as scripts.
@@ -195,7 +202,7 @@ find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
-L_DEPS="python3, python3-configobj, python3-cryptography, python3-gobject, at-spi2-core, gtk3, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-pyserial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pillow, python3-pyyaml, python3-six, linda-python = 4.3.2-1"
+L_DEPS="python3, python3-configobj, python3-cryptography, python3-gobject, at-spi2-core, gtk3, python3-louis, espeak-ng, libicu, liblouis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-pyserial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pillow, python3-pyyaml, python3-six, linda-python = 4.3.2-1"
 [ -n "$L_LIBS" ] && L_DEPS="$L_DEPS, $L_LIBS"
 (cd "$STAGE" && find usr -type f -o -type l) | sed 's|^|/|' > "$WORK/linda.files"
 # rpmbuild compresses the man pages (brp-compress): the list uses a glob

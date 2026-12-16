@@ -46,12 +46,19 @@ apt-get install -y -qq --no-install-recommends \
   libwayland-dev wayland-protocols libwebkit2gtk-4.1-dev xvfb which \
   libx11-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxss-dev \
   libsdl3-dev \
-  python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3
+  python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3 \
+  m4 autoconf automake libtool liblouis-data python3-brlapi
 
 ARCH="$(dpkg --print-architecture)"
 MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
 PRIVATE="/usr/lib/$MULTIARCH/linda/python"
 ESPEAK_DATA="/usr/lib/$MULTIARCH/espeak-ng-data"
+
+# The distribution's liblouis (3.33 on Debian 13 and Fedora) has no
+# lou_freeTableInfo, so its Python bindings have no getTableInfo and every
+# braille table falls back to the interface language. Build liblouis 3.40 and
+# its bindings into the private directory instead.
+LOUIS_VERSION="3.40.0"
 
 # Rust 1.89 or newer: Debian 13 ships 1.85, so use rustup where it is older.
 need_rust=1
@@ -97,11 +104,14 @@ if [ ! -d "$DS_SRC/detect_secrets" ]; then
     && tar xzf detect_secrets-1.5.0.tar.gz)
 fi
 
+"$SRC/packaging/liblouis-private.sh" "$WORK" "$PRIVATE" "$PY" "$LOUIS_VERSION"
+
 STAGE_PY="$WORK/linda-python-root"
 rm -rf "$STAGE_PY"
 mkdir -p "$STAGE_PY$PRIVATE" "$STAGE_PY/usr/share/doc/linda-python"
 cp -a "$WX_SRC/wx" "$STAGE_PY$PRIVATE/"
 cp -a "$DS_SRC/detect_secrets" "$STAGE_PY$PRIVATE/"
+cp -a "$WORK/louis-py/." "$STAGE_PY$PRIVATE/"
 # Same pruning the openSUSE recipe does: no development symlinks, headers, tests
 # or build leftovers; the Python files are imported, never run as scripts.
 rm -f "$STAGE_PY$PRIVATE"/wx/libwx_*.so
@@ -194,7 +204,7 @@ find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
-L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, liblouis2, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu76, libatspi2.0-0t64"
+L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu76, libatspi2.0-0t64"
 [ -n "$L_LIBS" ] && L_DEPS="$L_DEPS, $L_LIBS"
 mk_control "$STAGE" linda "$DEB_VERSION" "$L_DEPS" "linda-keyd, python3-brlapi, python3-pywayland" \
   "Linux screen reader based on NVDA. Linda reads the Linux desktop with speech and braille."

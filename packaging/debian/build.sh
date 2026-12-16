@@ -19,10 +19,6 @@ WORK="${LINDA_DEB_WORK:-/tmp/linda-debian-build}"
 # picks another one by path.
 PY="${LINDA_PYTHON:-$(ls /usr/bin/python3.[0-9]* 2>/dev/null | grep -E '/python3\.[0-9]+$' | sort -V | tail -1 || true)}"
 PY="${PY:-/usr/bin/python3}"
-if [ ! -x "$PY" ]; then
-  echo "build.sh: error: $PY is not an interpreter; install python3 or name one with LINDA_PYTHON" >&2
-  exit 1
-fi
 WX_SRC="${WX_BUILD:-$WORK/wx}/wxpython-4.3.2"
 DS_SRC="$WORK/detect_secrets-1.5.0"
 MAINTAINER="Linda contributors <https://github.com/getlinda/linda>"
@@ -55,6 +51,11 @@ apt-get install -y -qq --no-install-recommends \
   libsdl3-dev \
   python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3 \
   m4 autoconf automake libtool liblouis-data python3-brlapi
+
+if [ ! -x "$PY" ]; then
+  echo "build.sh: error: $PY is not an interpreter; install python3 or name one with LINDA_PYTHON" >&2
+  exit 1
+fi
 
 ARCH="$(dpkg --print-architecture)"
 MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"

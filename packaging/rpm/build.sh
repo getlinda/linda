@@ -8,7 +8,8 @@
 # builds Linda with Meson against Fedora's Python 3.14, and packs both RPMs with
 # rpmbuild from generated spec files.
 #
-#   docker run --rm -v "$PWD:/src" -v "$PWD/dist:/out" fedora:43 \n#       bash /src/packaging/rpm/build.sh /out
+#   docker run --rm -v "$PWD:/src" -v "$PWD/dist:/out" fedora:43 \
+#       bash /src/packaging/rpm/build.sh /out
 #
 # Output: linda-python-4.3.2-1.<arch>.rpm and linda-<version>-1.<arch>.rpm.
 set -euo pipefail
@@ -26,7 +27,23 @@ mkdir -p "$OUT" "$WORK"
 git config --global --add safe.directory "$SRC" >/dev/null 2>&1 || true
 
 log "instalando as dependências de build (dnf)"
-dnf install -y -q \n  meson ninja-build gcc gcc-c++ clang clang-devel pkgconf-pkg-config gettext \n  git curl tar xz which rpm-build \n  python3-devel python3-pip python3-setuptools python3-cython \n  python3-numpy python3-pillow python3-pyyaml python3-six python3-requests \n  python3-configobj python3-cryptography python3-gobject \n  gtk3 at-spi2-core at-spi2-core-devel \n  liblouis liblouis-devel python3-louis espeak-ng-devel pipewire-devel \n  libicu-devel cldr-emoji-annotation rust \n  gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel \n  sdl2-compat-devel mesa-libGLU-devel mesa-libGL-devel libXinerama-devel \n  libXtst-devel libXxf86vm-devel libSM-devel libnotify-devel libjpeg-turbo-devel \n  libpng-devel libtiff-devel libwebp-devel pcre2-devel expat-devel \n  mesa-libgbm-devel wayland-devel wayland-protocols-devel libsecret-devel \n  libXScrnSaver-devel xorg-x11-server-Xvfb \n  python3-lxml python3-pyserial python3-url-normalize python3-xkbcommon \n  python3-xlib python3-regex python3-pyphen python3-markdown python3-nh3
+dnf install -y -q \
+  meson ninja-build gcc gcc-c++ clang clang-devel pkgconf-pkg-config gettext \
+  git curl tar xz which rpm-build \
+  python3-devel python3-pip python3-setuptools python3-cython \
+  python3-numpy python3-pillow python3-pyyaml python3-six python3-requests \
+  python3-configobj python3-cryptography python3-gobject \
+  gtk3 at-spi2-core at-spi2-core-devel \
+  liblouis liblouis-devel python3-louis espeak-ng-devel pipewire-devel \
+  libicu-devel cldr-emoji-annotation rust \
+  gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel \
+  sdl2-compat-devel mesa-libGLU-devel mesa-libGL-devel libXinerama-devel \
+  libXtst-devel libXxf86vm-devel libSM-devel libnotify-devel libjpeg-turbo-devel \
+  libpng-devel libtiff-devel libwebp-devel pcre2-devel expat-devel \
+  mesa-libgbm-devel wayland-devel wayland-protocols-devel libsecret-devel \
+  libXScrnSaver-devel xorg-x11-server-Xvfb \
+  python3-lxml python3-pyserial python3-url-normalize python3-xkbcommon \
+  python3-xlib python3-regex python3-pyphen python3-markdown python3-nh3
 
 LIBDIR="$(rpm --eval '%{_libdir}')"          # /usr/lib64
 PRIVATE="$LIBDIR/linda/python"
@@ -38,13 +55,16 @@ cargo fetch --locked --manifest-path "$SRC/engine/Cargo.toml"
 
 # The user guide's builder needs lxml and the Markdown extensions, build-time only.
 log "instalando as dependências de build da documentação (pip)"
-"$PY" -m pip install --break-system-packages --ignore-installed -q \n  l2m4m==1.0.4 markdown-link-attr-modifier mdx-gh-links mdx-truly-sane-lists \n  pymdown-extensions
+"$PY" -m pip install --break-system-packages --ignore-installed -q \
+  l2m4m==1.0.4 markdown-link-attr-modifier mdx-gh-links mdx-truly-sane-lists \
+  pymdown-extensions
 
 # ---------------------------------------------------------------- linda-python
 log "baixando os fontes do wxPython 4.3.2 e do detect-secrets 1.5.0"
 mkdir -p "$WORK" "$(dirname "$WX_SRC")"
 if [ ! -d "$WX_SRC" ]; then
-  (cd "$(dirname "$WX_SRC")" && curl -fsSLO https://files.pythonhosted.org/packages/source/w/wxpython/wxpython-4.3.2.tar.gz \n    && tar xzf wxpython-4.3.2.tar.gz)
+  (cd "$(dirname "$WX_SRC")" && curl -fsSLO https://files.pythonhosted.org/packages/source/w/wxpython/wxpython-4.3.2.tar.gz \
+    && tar xzf wxpython-4.3.2.tar.gz)
 fi
 if ! compgen -G "$WX_SRC/wx/_core*.so" >/dev/null; then
   log "compilando o wxPython 4.3.2 (wxWidgets 3.3.4 embutido, GTK3)"
@@ -57,10 +77,12 @@ compgen -G "$WX_SRC/wx/_core*.so" >/dev/null || {
   exit 1
 }
 if [ ! -d "$DS_SRC/detect_secrets" ]; then
-  (cd "$WORK" && curl -fsSLO https://files.pythonhosted.org/packages/source/d/detect-secrets/detect_secrets-1.5.0.tar.gz \n    && tar xzf detect_secrets-1.5.0.tar.gz)
+  (cd "$WORK" && curl -fsSLO https://files.pythonhosted.org/packages/source/d/detect-secrets/detect_secrets-1.5.0.tar.gz \
+    && tar xzf detect_secrets-1.5.0.tar.gz)
 fi
 # Fedora does not package schedule: it goes in the private directory too.
-"$PY" -m pip install --break-system-packages --ignore-installed -q \n  --target "$WORK/schedule" --upgrade schedule
+"$PY" -m pip install --break-system-packages --ignore-installed -q \
+  --target "$WORK/schedule" --upgrade schedule
 
 STAGE_PY="$WORK/linda-python-root"
 rm -rf "$STAGE_PY"
@@ -85,7 +107,9 @@ done
 # Shared library dependencies from what ldd reports for the staged files.
 lib_depends() {
   local root="$1"
-  find "$root" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \) -print0 \n    | xargs -0 -r ldd 2>/dev/null | awk '/=> \//{print $3}' | sort -u \n    | while read -r lib; do
+  find "$root" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \) -print0 \
+    | xargs -0 -r ldd 2>/dev/null | awk '/=> \//{print $3}' | sort -u \
+    | while read -r lib; do
         pkg="$(rpm -qf "$lib" --qf '%{NAME}\n' 2>/dev/null | head -1 || true)"
         # sem dono (biblioteca do próprio wx em diretório privado), o rpm
         # devolve o caminho em vez de um nome: só nomes de pacote entram
@@ -98,7 +122,8 @@ lib_depends() {
 escrever_spec() {
   # escrever_spec <nome> <versão> <release> <resumo> <descrição> <depends>
   #   <stage> <lista-de-arquivos> <recomenda>
-  local nome="$1" versao="$2" release="$3" resumo="$4" desc="$5" \n    depends="$6" stage="$7" lista="$8" recomenda="${9:-}"
+  local nome="$1" versao="$2" release="$3" resumo="$4" desc="$5" \
+    depends="$6" stage="$7" lista="$8" recomenda="${9:-}"
   {
     printf '%%global __requires_exclude_from ^.*/linda/python/.*$\n'
     printf '%%global __provides_exclude_from ^.*/linda/python/.*$\n'
@@ -124,8 +149,12 @@ PY_LIBS="$(lib_depends "$STAGE_PY")"
 PY_DEPS="python3, python3-numpy, python3-pillow, python3-pyyaml, python3-six"
 [ -n "$PY_LIBS" ] && PY_DEPS="$PY_DEPS, $PY_LIBS"
 (cd "$STAGE_PY" && find usr -type f -o -type l) | sed 's|^|/|' > "$WORK/linda-python.files"
-escrever_spec linda-python 4.3.2 1 \n  "Private Python modules for the Linda screen reader" \n  "wxPython 4.3.2, detect-secrets and schedule, imported by Linda alone." \n  "$PY_DEPS" "$STAGE_PY" "$WORK/linda-python.files"
-rpmbuild -bb --define "_topdir $WORK/rpmbuild" "$WORK/linda-python.spec" \n  > "$WORK/linda-python.rpmbuild.log" 2>&1 || {
+escrever_spec linda-python 4.3.2 1 \
+  "Private Python modules for the Linda screen reader" \
+  "wxPython 4.3.2, detect-secrets and schedule, imported by Linda alone." \
+  "$PY_DEPS" "$STAGE_PY" "$WORK/linda-python.files"
+rpmbuild -bb --define "_topdir $WORK/rpmbuild" "$WORK/linda-python.spec" \
+  > "$WORK/linda-python.rpmbuild.log" 2>&1 || {
     tail -20 "$WORK/linda-python.rpmbuild.log"; exit 1; }
 cp "$WORK"/rpmbuild/RPMS/*/linda-python-4.3.2-1.*.rpm "$OUT/"
 log "linda-python-4.3.2-1.$ARCH.rpm pronto"
@@ -151,7 +180,9 @@ log "linda $RPM_VERSION-1"
 log "configurando e compilando o Linda (Meson, Python $("$PY" --version | cut -d' ' -f2))"
 cd "$SRC"
 rm -rf build-rpm
-meson setup build-rpm --prefix=/usr --libdir="${LIBDIR#/usr/}" \n  -Dpython="$PY" \n  -Dprivate_modules="$PRIVATE"
+meson setup build-rpm --prefix=/usr --libdir="${LIBDIR#/usr/}" \
+  -Dpython="$PY" \
+  -Dprivate_modules="$PRIVATE"
 meson compile -C build-rpm
 
 log "rodando as suítes portable e packaging do Meson"
@@ -160,7 +191,8 @@ meson test -C build-rpm --print-errorlogs --suite portable --suite packaging
 STAGE="$WORK/linda-root"
 rm -rf "$STAGE"
 DESTDIR="$STAGE" meson install -C build-rpm --no-rebuild
-find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} \nsed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
+find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
+sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
 L_DEPS="python3, python3-configobj, python3-cryptography, python3-gobject, at-spi2-core, gtk3, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-pyserial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pillow, python3-pyyaml, python3-six, linda-python = 4.3.2-1"
@@ -168,8 +200,12 @@ L_DEPS="python3, python3-configobj, python3-cryptography, python3-gobject, at-sp
 (cd "$STAGE" && find usr -type f -o -type l) | sed 's|^|/|' > "$WORK/linda.files"
 # rpmbuild compresses the man pages (brp-compress): the list uses a glob
 sed -i -E 's|^(/usr/share/man/.*)$|\1*|' "$WORK/linda.files"
-escrever_spec linda "$RPM_VERSION" 1 \n  "Linux screen reader based on NVDA" \n  "Linda reads the Linux desktop with speech and braille, through AT-SPI and PipeWire." \n  "$L_DEPS" "$STAGE" "$WORK/linda.files"
-rpmbuild -bb --define "_topdir $WORK/rpmbuild" "$WORK/linda.spec" \n  > "$WORK/linda.rpmbuild.log" 2>&1 || {
+escrever_spec linda "$RPM_VERSION" 1 \
+  "Linux screen reader based on NVDA" \
+  "Linda reads the Linux desktop with speech and braille, through AT-SPI and PipeWire." \
+  "$L_DEPS" "$STAGE" "$WORK/linda.files"
+rpmbuild -bb --define "_topdir $WORK/rpmbuild" "$WORK/linda.spec" \
+  > "$WORK/linda.rpmbuild.log" 2>&1 || {
     tail -20 "$WORK/linda.rpmbuild.log"; exit 1; }
 cp "$WORK"/rpmbuild/RPMS/*/linda-"$RPM_VERSION"-1.*.rpm "$OUT/"
 log "linda-$RPM_VERSION-1.$ARCH.rpm pronto em $OUT"

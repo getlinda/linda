@@ -79,9 +79,10 @@ log "instalando as dependências de build da documentação (pip)"
 
 # ---------------------------------------------------------------- linda-python
 log "baixando os fontes do wxPython 4.3.2 e do detect-secrets 1.5.0"
-mkdir -p "$WORK"
+mkdir -p "$WORK" "$(dirname "$WX_SRC")"
 if [ ! -d "$WX_SRC" ]; then
-  (cd "$WORK" && curl -fsSLO https://files.pythonhosted.org/packages/source/w/wxpython/wxpython-4.3.2.tar.gz \
+  # the wxPython source and its build go where WX_BUILD points (the CI caches it)
+  (cd "$(dirname "$WX_SRC")" && curl -fsSLO https://files.pythonhosted.org/packages/source/w/wxpython/wxpython-4.3.2.tar.gz \
     && tar xzf wxpython-4.3.2.tar.gz)
 fi
 if [ ! -f "$WX_SRC/wx/__init__.py" ]; then

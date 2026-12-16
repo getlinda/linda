@@ -189,6 +189,20 @@ services.linda-keyd.allowedGroup = "linda";
 users.groups.linda = { };
 ```
 
+### Debian 13, Ubuntu 25.10: install from the package
+
+For the distributions that ship Python 3.13, the release tagged `linda` carries two `.deb` packages, built on Debian 13 by the workflow in `.github/workflows/linda-packages.yml`: the reader and the private wxPython 4.3.2 and detect-secrets modules it needs. On an Intel or AMD machine, download them and install them with apt, which brings the Python modules and libraries they depend on.
+
+```
+curl -fLO https://github.com/getlinda/linda/releases/download/linda/linda-python_amd64.deb
+curl -fLO https://github.com/getlinda/linda/releases/download/linda/linda_amd64.deb
+sudo apt install ./linda-python_amd64.deb ./linda_amd64.deb
+```
+
+On ARM, the files are `linda-python_arm64.deb` and `linda_arm64.deb`. Linda then starts from the applications menu or with `linda`. For a Wayland session also install linda-keyd, as "linda-keyd on other distributions" describes below; the reader's package recommends it.
+
+Or build the packages yourself in a container of Debian 13; see [packaging/debian/README.md](packaging/debian/README.md).
+
 ### Debian, Ubuntu and Linux Mint
 
 Install what the Nix installer needs, and the accessibility bus.

@@ -40,15 +40,19 @@ jobs:
           - image: debian:trixie
             receita: debian
             python: py313
+            artefato: debian
           - image: ubuntu:26.04
             receita: debian
             python: py314
+            artefato: ubuntu
           - image: fedora:43
             receita: rpm
             python: py314
+            artefato: rpm
           - image: archlinux:base-devel
             receita: arch
             python: py314
+            artefato: arch
     steps:
       - uses: actions/checkout@v5
       - name: Free up disk space
@@ -74,7 +78,7 @@ jobs:
             bash "/src/packaging/${{ matrix.receita }}/build.sh" /out
       - uses: actions/upload-artifact@v4
         with:
-          name: packages-${{ matrix.receita }}
+          name: packages-${{ matrix.artefato }}
           path: dist/*
           if-no-files-found: error
 
@@ -92,7 +96,7 @@ jobs:
             install: apt-get update && apt-get install --yes ./linda-python_*.deb ./linda_2*.deb
             remove: apt-get purge --yes linda linda-python
           - image: ubuntu:26.04
-            artifact: packages-debian
+            artifact: packages-ubuntu
             private: /usr/lib/x86_64-linux-gnu/linda/python
             install: apt-get update && apt-get install --yes ./linda-python_*.deb ./linda_2*.deb
             remove: apt-get purge --yes linda linda-python
@@ -120,7 +124,7 @@ jobs:
           test -x /usr/bin/linda
           test -f /usr/share/linda/cldr/en.dic
           test -s /usr/share/linda/mathcatAssets/Rules/Languages/en/SimpleSpeak_Rules.yaml
-          test -s /usr/share/doc/linda/en/userGuide.html
+          test -s /usr/share/linda/doc/en/userGuide.html
           test -f /usr/share/applications/linda.desktop
           test -f /usr/share/metainfo/io.github.mudb0y.linda.metainfo.xml
           python3 -I -B /usr/share/linda/linda.py --help >/dev/null
@@ -146,9 +150,20 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: packages-*
-          merge-multiple: true
+          name: packages-debian
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-rpm
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-arch
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-ubuntu
+          path: dist-ubuntu
       - name: Names without the version, and the checksums
         run: |
           set -eu
@@ -159,6 +174,9 @@ jobs:
           cp "$(ls linda-2*.rpm)" linda-x86_64.rpm
           cp "$(ls linda-python-*.pkg.tar.zst)" linda-python-x86_64.pkg.tar.zst
           cp "$(ls linda-2026*.pkg.tar.zst)" linda-x86_64.pkg.tar.zst
+          # Ubuntu's build of the same reader, under names of its own
+          cp "../dist-ubuntu/$(cd ../dist-ubuntu && ls linda-python_*.deb)" linda-python_ubuntu_amd64.deb
+          cp "../dist-ubuntu/$(cd ../dist-ubuntu && ls linda_2*.deb)" linda_ubuntu_amd64.deb
           sha256sum * > SHA256SUMS
       - name: Point the tag at this commit
         run: |

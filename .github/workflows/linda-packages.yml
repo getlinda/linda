@@ -92,11 +92,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - suíte: "tests/linux/test_wayland*.py"
+          - suite: "tests/linux/test_wayland*.py"
             compositor: mutter
-          - suíte: "tests/linux/test_wayland*.py"
+          - suite: "tests/linux/test_wayland*.py"
             compositor: sway
-          - suíte: "tests/linux/test_brlapiSockets.py tests/linux/test_brlttyInput.py"
+          - suite: "tests/linux/test_brlapiSockets.py tests/linux/test_brlttyInput.py"
             compositor: ""
     steps:
       - uses: actions/checkout@v5
@@ -126,7 +126,7 @@ jobs:
               export LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml
               export LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}"
               export PYTHONPATH=/usr/lib/linda/python
-              tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suíte }}
+              tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}
             '
 
   install:

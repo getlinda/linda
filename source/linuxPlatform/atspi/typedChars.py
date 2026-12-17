@@ -388,9 +388,15 @@ def _noteTextChangeNode(objNode, focusNode, inside: bool) -> None:
 	"""Note that typing into the focus is told by its inserts, so that the fallback leaves it alone."""
 	if len(_textChangeNodes) > _TEXT_CHANGE_NODES_LIMIT:
 		_textChangeNodes.clear()
-	_textChangeNodes.add(objNode.key)
+	# Neither node is always a node: a test's focus, or a node already gone,
+	# can hand a plain string here.
+	objKey = getattr(objNode, "key", None)
+	if objKey is not None:
+		_textChangeNodes.add(objKey)
 	if inside:
-		_textChangeNodes.add(focusNode.key)
+		focusKey = getattr(focusNode, "key", None)
+		if focusKey is not None:
+			_textChangeNodes.add(focusKey)
 
 
 def _wasEchoed(key) -> bool:

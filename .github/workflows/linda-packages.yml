@@ -131,11 +131,13 @@ jobs:
             chmod 755 /tmp/protocolos
             chmod 644 /tmp/protocolos/virtual-keyboard-unstable-v1.xml
             git config --global --add safe.directory /work/linda-x
+            useradd -m tester
+            su tester -c "git config --global --add safe.directory /work/linda-x"
           '
       - name: Run the rig
         run: |
           set -eu
-          docker exec -e LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables             -e LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml             -e LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}"             -e LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python             -e LINDA_ICU_LIB_DIR=/usr/lib -e LINDA_ICU_VERSION_MAJOR=78             -e LINDA_CLDR_DIR=/usr/share/linda/cldr             -e LD_LIBRARY_PATH=/usr/lib/linda/python             -e PYTHONPATH=/usr/lib/linda/python             rig bash -c 'cd /work/linda-x && tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}'
+          docker exec -e LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables             -e LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml             -e LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}"             -e LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python             -e LINDA_ICU_LIB_DIR=/usr/lib -e LINDA_ICU_VERSION_MAJOR=78             -e LINDA_CLDR_DIR=/usr/share/linda/cldr             -e LD_LIBRARY_PATH=/usr/lib/linda/python             -e PYTHONPATH=/usr/lib/linda/python             rig setpriv --reuid=tester --regid=tester --init-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all \n            env HOME=/home/tester bash -c 'cd /work/linda-x && tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}'
       - name: Remove the rig container
         if: always()
         run: docker rm -f rig

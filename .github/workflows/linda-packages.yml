@@ -126,18 +126,19 @@ jobs:
             pacman -S --noconfirm --needed --quiet base-devel git python dbus glib2               pango cairo gdk-pixbuf2 at-spi2-core gtk3 gtk4 qt6-base python-gobject               python-pytest python-configobj python-cryptography python-markdown               python-nh3 python-pyphen python-regex python-requests python-xlib               python-pyserial python-url-normalize python-xkbcommon python-yaml               python-numpy python-setuptools bubblewrap iproute2 util-linux               xorg-server-xvfb xorg-xauth xorg-xwayland sway mutter firefox               chromium electron flatpak brltty python-brltty libyaml wl-clipboard liblouis marco               python-pip >/dev/null
             pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst /pacotes/linda-2026*.pkg.tar.zst >/dev/null
             pip install --quiet --break-system-packages schedule
+            # o rig roda como root no container: o Electron exige --no-sandbox
+            printf '#!/bin/sh\nexec /usr/bin/electron --no-sandbox "$@"\n' > /usr/local/bin/electron
+            chmod +x /usr/local/bin/electron
             mkdir -p /tmp/protocolos
             curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml               -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml
             chmod 755 /tmp/protocolos
             chmod 644 /tmp/protocolos/virtual-keyboard-unstable-v1.xml
             git config --global --add safe.directory /work/linda-x
-            useradd -m tester
-            su tester -c "git config --global --add safe.directory /work/linda-x"
           '
       - name: Run the rig
         run: |
           set -eu
-          docker exec -e LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables -e LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml -e LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}" -e LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python -e LINDA_ICU_LIB_DIR=/usr/lib -e LINDA_ICU_VERSION_MAJOR=78 -e LINDA_CLDR_DIR=/usr/share/linda/cldr -e LD_LIBRARY_PATH=/usr/lib/linda/python -e PYTHONPATH=/usr/lib/linda/python rig setpriv --reuid=tester --regid=tester --init-groups --inh-caps=-all --ambient-caps=-all --bounding-set=-all env HOME=/home/tester bash -c 'cd /work/linda-x && tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}'
+          docker exec -e LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables -e LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml -e LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}" -e LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python -e LINDA_ICU_LIB_DIR=/usr/lib -e LINDA_ICU_VERSION_MAJOR=78 -e LINDA_CLDR_DIR=/usr/share/linda/cldr -e LD_LIBRARY_PATH=/usr/lib/linda/python -e PYTHONPATH=/usr/lib/linda/python rig bash -c 'cd /work/linda-x && tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}'
       - name: Remove the rig container
         if: always()
         run: docker rm -f rig

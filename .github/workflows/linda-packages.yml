@@ -151,6 +151,7 @@ jobs:
               # devshell do Nix nunca roda como root
               useradd -m tester
               chown -R tester /work/linda-x
+              su tester -c 'git config --global --add safe.directory /work/linda-x'
               su tester -c 'cd /work/linda-x && LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml LINDA_RIG_COMPOSITOR=${{ matrix.compositor }} LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python LINDA_ICU_LIB_DIR=/usr/lib LINDA_ICU_VERSION_MAJOR=78 LD_LIBRARY_PATH=/usr/lib/linda/python PYTHONPATH=/usr/lib/linda/python tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}'
             '
 

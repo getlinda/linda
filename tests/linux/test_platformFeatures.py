@@ -100,25 +100,26 @@ def tabAround(desktop: DesktopSession, limit: int = 60) -> list[str]:
 BUTTONS = ["Apply button Alt plus A", "Cancel button Alt plus C", "OK button Alt plus O"]
 
 CATEGORIES = [
-	"General 1 of 19",
-	"Speech 2 of 19",
-	"Braille 3 of 19",
-	"Audio 4 of 19",
-	"Sound Themes 5 of 19",
-	"Privacy and Security 6 of 19",
-	"Vision 7 of 19",
-	"Keyboard 8 of 19",
-	"Mouse 9 of 19",
-	"Review Cursor 10 of 19",
-	"Object Presentation 11 of 19",
-	"Browse Mode 12 of 19",
-	"Document Formatting 13 of 19",
-	"Document Navigation 14 of 19",
-	"Remote Access 15 of 19",
-	"Resource Monitor 16 of 19",
-	"Math 17 of 19",
-	"Add-on Store 18 of 19",
-	"Advanced 19 of 19",
+	"General 1 of 20",
+	"Speech 2 of 20",
+	"Braille 3 of 20",
+	"Audio 4 of 20",
+	"Sound Themes 5 of 20",
+	"Privacy and Security 6 of 20",
+	"Vision 7 of 20",
+	"Keyboard 8 of 20",
+	"Mouse 9 of 20",
+	"Review Cursor 10 of 20",
+	"Object Presentation 11 of 20",
+	"Browse Mode 12 of 20",
+	"Document Formatting 13 of 20",
+	"Document Navigation 14 of 20",
+	"Remote Access 15 of 20",
+	"Resource Monitor 16 of 20",
+	"Math 17 of 20",
+	"Add-on Store 18 of 20",
+	"Tesseract OCR 19 of 20",
+	"Advanced 20 of 20",
 ]
 
 #: What Linda+B reads in each panel or group that a feature Linux lacks was taken out of, and would
@@ -156,7 +157,7 @@ def openSettings(desktop: DesktopSession) -> None:
 		"Return",
 		"Linda Settings: General (normal configuration) dialog",
 		"Categories: list",
-		"General 1 of 19",
+		"General 1 of 20",
 	)
 
 
@@ -171,7 +172,7 @@ def test_settingsLeaveOutWhatLinuxLacks(desktop: DesktopSession):
 	nvda = startAtFixture(desktop)
 	openSettings(desktop)
 	walk(desktop, "Down", CATEGORIES, wraps=False)
-	step(desktop, "Home", "General 1 of 19")
+	step(desktop, "Home", "General 1 of 20")
 
 	assert tabAround(desktop) == [
 		"Linda Language (requires restart): combo box English, en collapsed Alt plus L",
@@ -180,7 +181,7 @@ def test_settingsLeaveOutWhatLinuxLacks(desktop: DesktopSession):
 		"Play sounds when starting or exiting Linda check box not checked Alt plus P",
 		"Start Linda after I sign in check box not checked Alt plus A",
 		*BUTTONS,
-		"Categories: list | General 1 of 19",
+		"Categories: list | General 1 of 20",
 	]
 	general = readWindow(desktop, "separator")
 	assert "Start Linda after I sign in check box not checked Alt plus A" in general
@@ -193,7 +194,7 @@ def test_settingsLeaveOutWhatLinuxLacks(desktop: DesktopSession):
 		"Volume of Linda sounds slider 100",
 		"Time to keep audio device awake after speech (seconds) spin button 30 Alt plus K",
 		*BUTTONS,
-		"Categories: list | Audio 4 of 19",
+		"Categories: list | Audio 4 of 20",
 	]
 	assertNoneRead(readWindow(desktop, "separator"))
 
@@ -223,7 +224,7 @@ def test_settingsLeaveOutWhatLinuxLacks(desktop: DesktopSession):
 	assert browseMode[-5:] == [
 		"Native selection mode combo box Default (Disabled) collapsed Alt plus V",
 		*BUTTONS,
-		"Categories: list | Browse Mode 12 of 19",
+		"Categories: list | Browse Mode 12 of 20",
 	], browseMode
 	assertNoneRead(browseMode)
 	assertNoneRead(readWindow(desktop, "separator"))
@@ -275,7 +276,6 @@ REMOVED_COMMANDS = sorted(
 		"activateWindowsOCRSettings",
 		"cycleAudioDuckingMode",
 		"cycleFilters",
-		"cycleOcrLanguage",
 		"cycleSoundSplit",
 		"cycleTrackingModes",
 		"moveMouseToView",
@@ -291,7 +291,6 @@ REMOVED_COMMANDS = sorted(
 		"showEntireScreenOverview",
 		"test_navigatorDisplayModelText",
 		"toggleAllFollow",
-		"toggleAutomaticRefreshOfRecogResult",
 		"toggleFollowMouse",
 		"toggleFollowNavigatorObject",
 		"toggleFollowReview",

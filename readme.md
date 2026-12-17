@@ -28,13 +28,14 @@ What works today in an X11 session:
 * Scripts that speak through Orca keep working: while Linda runs it answers `PresentMessage` on `org.gnome.Orca.Service`.
 * `linda say`, which speaks one sentence from the command line and exits.
 * Braille displays, through BRLTTY.
+* OCR (`Linda+r`) with Tesseract, in place of Windows OCR, to read text in images and inaccessible programs. It needs Tesseract installed, as under "What you need".
 * Remote Access: controlling one computer from another through a relay server, with NVDA on Windows at the other end too.
 * MATE's screen locker: Linda says that the screen is locked, reads only the unlock prompt, and speaks none of the password.
 
 What does not work yet:
 
 * The login screen.
-* The parts of NVDA built on Windows services: the magnifier, sound split, audio ducking, touch, Windows OCR, the installer, portable copies and the update check.
+* The parts of NVDA built on Windows services: the magnifier, sound split, audio ducking, touch, the installer, portable copies and the update check.
 * A Chromium or Electron program that was started before any screen reader was running stays silent until you restart it. Linda tells you which one a few seconds after it starts.
 * Steam's gamescope session, which has not been tested.
 * Screen lockers other than MATE's, such as those of Xfce and Cinnamon, light-locker and xscreensaver, which have not been tested.
@@ -47,6 +48,7 @@ What does not work yet:
 * An X11 session, or one of the Wayland sessions under "Wayland sessions" with linda-keyd installed. MATE, Xfce and Cinnamon are X11 desktops. KDE Plasma has an X11 session on distributions that still ship it. GNOME has had none since GNOME 49.
 * PipeWire as the sound server.
 * The accessibility bus, which is the package `at-spi2-core` nearly everywhere and is usually installed already.
+* For OCR (Linda+r), optionally Tesseract from your distribution, with the data for your languages: `tesseract` and `tesseract-langpack-*` on Fedora, `tesseract-ocr` and `tesseract-ocr-*` on Debian and Ubuntu.
 * The Nix package manager with flakes switched on. Nix is how Linda is built and delivered on every distribution for now. It installs beside your distribution's own packages and changes none of them.
 
 ## Try it

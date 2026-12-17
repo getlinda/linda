@@ -48,6 +48,7 @@ dependencies = [
 	# The native Liblouis and BrlAPI bindings are built separately.
 	"PyGObject==3.58.0",
 	"python-xlib==0.33",
+	"Pillow==13.0.0",
 	"pywayland==0.4.19",
 	"xkbcommon==1.5.1",
 ]

@@ -10,25 +10,27 @@ and present the result to the user so they can read it with cursor keys, etc.
 NVDA scripts or GUI call the L{recognizeNavigatorObject} function with the recognizer they wish to use.
 """
 
-import ctypes  # noqa: I001
 from typing import TYPE_CHECKING
+
 import api
-import ui
-from linuxPlatform import screenBitmap
-import NVDAObjects
-from NVDAObjects.behaviors import LiveText
-import controlTypes
 import browseMode
+import controlTypes
+import core
 import cursorManager
 import eventHandler
 import exceptions
-import textInfos
-from logHandler import log
-from speech import sayAll
+import NVDAObjects
 import queueHandler
-import core
+import textInfos
+import ui
+from linuxPlatform import pointer, screenBitmap, x11Windows
+from logHandler import log
+from NVDAObjects.behaviors import LiveText
 from scriptHandler import script
-from . import RecogImageInfo, ContentRecognizer, RecognitionResult, onRecognizeResultCallbackT
+from speech import sayAll
+
+from . import ContentRecognizer, RecogImageInfo, RecognitionResult, onRecognizeResultCallbackT
+from .tesseractOcr import NoTextRecognized
 
 if TYPE_CHECKING:
 	import inputCore
@@ -40,14 +42,19 @@ def _shouldBlockScreenCurtainEnable(focusObj: NVDAObjects.NVDAObject) -> bool:
 	return False
 
 
-def _captureImage(imageInfo: RecogImageInfo) -> ctypes.Array:
-	sb = screenBitmap.ScreenBitmap(imageInfo.recogWidth, imageInfo.recogHeight)
-	return sb.captureImage(
+def _captureImage(imageInfo: RecogImageInfo):
+	image = screenBitmap.capturePillowImage(
 		imageInfo.screenLeft,
 		imageInfo.screenTop,
 		imageInfo.screenWidth,
 		imageInfo.screenHeight,
 	)
+	size = (imageInfo.recogWidth, imageInfo.recogHeight)
+	if image.size != size:
+		from PIL import Image
+
+		image = image.resize(size, Image.Resampling.LANCZOS)
+	return image
 
 
 class RecogResultNVDAObject(cursorManager.CursorManager, NVDAObjects.NVDAObject):
@@ -57,6 +64,7 @@ class RecogResultNVDAObject(cursorManager.CursorManager, NVDAObjects.NVDAObject)
 	Pressing escape dismisses the recognition result.
 	"""
 
+	keepsGesturesFromApplication = True
 	role = controlTypes.Role.DOCUMENT
 	# Translators: The title of the document used to present the result of content recognition.
 	name = _("Result")
@@ -64,6 +72,13 @@ class RecogResultNVDAObject(cursorManager.CursorManager, NVDAObjects.NVDAObject)
 
 	def __init__(self, result=None, obj=None):
 		self.parent = parent = api.getFocusObject()
+		self._originalForeground = api.getForegroundObject()
+		self._sourceObject = obj if obj is not None else parent
+		self._sourceLocation = self._sourceObject.location
+		self._originalWindow = x11Windows.activeWindow()
+		self._originalWindowLocation = (
+			x11Windows.location(self._originalWindow) if self._originalWindow else None
+		)
 		self.processID = parent.processID
 		self._shouldSayAllOnFirstFocus = False
 		self.result = result
@@ -95,11 +110,72 @@ class RecogResultNVDAObject(cursorManager.CursorManager, NVDAObjects.NVDAObject)
 	def _get_hasFocus(self) -> bool:
 		return self is api.getFocusObject()
 
+	def _get_isInForeground(self) -> bool:
+		return (
+			self.hasFocus
+			and self._originalForeground is not None
+			and api.getForegroundObject() == self._originalForeground
+			and self.parent.isInForeground
+		)
+
+	def _validateActivationPoint(self, x, y):
+		if not self.isInForeground:
+			raise LookupError("Recognition result is no longer foreground")
+
+		if (
+			not self._originalWindow
+			or self._originalWindowLocation is None
+			or x11Windows.activeWindow() != self._originalWindow
+			or x11Windows.location(self._originalWindow) != self._originalWindowLocation
+		):
+			raise LookupError("Original window changed")
+
+		if (
+			self._sourceLocation is None
+			or self._sourceObject.location != self._sourceLocation
+			or not self._sourceObject.isInForeground
+			or self._sourceObject.processID != self.parent.processID
+		):
+			raise LookupError("Recognition source changed")
+
+		left, top, width, height = self._sourceLocation
+		if not (left <= x < left + width and top <= y < top + height):
+			raise LookupError("Activation outside recognition source")
+
+		if pointer.windowAt(x, y) != self._originalWindow:
+			raise LookupError("Activation target is obscured")
+
 	def script_activatePosition(self, gesture):
 		try:
-			self._selection.activate()
-		except NotImplementedError:
-			log.debugWarning("Result TextInfo does not implement activate")
+			import mouseHandler
+
+			selection = self._selection
+			offset = selection._startOffset
+			if offset >= selection._getStoryLength():
+				raise LookupError("No word at cursor")
+
+			rect = selection._getBoundingRectFromOffset(offset)
+			if rect.width <= 0 or rect.height <= 0:
+				raise LookupError("Invalid word bounds")
+
+			x = rect.left + rect.width // 2
+			y = rect.top + rect.height // 2
+
+			self._validateActivationPoint(x, y)
+
+			oldX, oldY = pointer.position()
+			try:
+				pointer.moveTo(x, y)
+				self._validateActivationPoint(x, y)
+				if pointer.position() != (x, y):
+					raise LookupError("Pointer position changed")
+				mouseHandler.doPrimaryClick()
+			finally:
+				pointer.moveTo(oldX, oldY)
+		except Exception:  # noqa: BLE001
+			log.debugWarning("Recognition result activation unavailable", exc_info=True)
+			# Translators: Reported when recognized content cannot be activated.
+			ui.message(_("Unable to activate recognized text"))
 
 	# Translators: Describes a command.
 	script_activatePosition.__doc__ = _("Activates the text at the cursor if possible")
@@ -145,6 +221,7 @@ class RefreshableRecogResultNVDAObject(RecogResultNVDAObject, LiveText):
 	):
 		self.recognizer = recognizer
 		self.imageInfo = imageInfo
+		self._recognitionGeneration = 0
 		super().__init__(result=None, obj=obj)
 		LiveText.initOverlayClass(self)
 
@@ -154,17 +231,44 @@ class RefreshableRecogResultNVDAObject(RecogResultNVDAObject, LiveText):
 			# more. This means the user dismissed the recognition result, so we
 			# shouldn't recognize again.
 			return
+		self._recognitionGeneration += 1
+		generation = self._recognitionGeneration
+
+		def deliverResult(result):
+			if generation == self._recognitionGeneration:
+				onResult(result)
+
+		def queueResult(result):
+			queueHandler.queueFunction(queueHandler.eventQueue, deliverResult, result)
+
 		imgInfo = self.imageInfo
 		try:
+			if self.result and (
+				not self.isInForeground
+				or not self._originalWindow
+				or self._originalWindowLocation is None
+				or x11Windows.activeWindow() != self._originalWindow
+				or x11Windows.location(self._originalWindow) != self._originalWindowLocation
+				or self._sourceObject.location != self._sourceLocation
+				or not self._sourceObject.isInForeground
+			):
+				raise RuntimeError("Recognition source changed; start a new recognition")
 			pixels = _captureImage(imgInfo)
-		except (RuntimeError, exceptions.CallCancelled) as e:
+		except (RuntimeError, ValueError, OSError, exceptions.CallCancelled) as e:
 			onResult(e)
 			return
-		self.recognizer.recognize(pixels, self.imageInfo, onResult)
+		self.recognizer.recognize(pixels, self.imageInfo, queueResult)
 
 	def _onFirstResult(self, result: RecognitionResult | Exception):
 		global _activeRecog
+		if _activeRecog is not self:
+			return
 		_activeRecog = None
+		if api.getFocusObject() is not self.parent:
+			return
+		if isinstance(result, NoTextRecognized):
+			ui.message(_("No text recognized"))
+			return
 		# This might get called from a background thread, so any UI calls must be queued to the main thread.
 		if isinstance(result, Exception):
 			log.error(f"Recognition failed: {result}")
@@ -198,11 +302,18 @@ class RefreshableRecogResultNVDAObject(RecogResultNVDAObject, LiveText):
 			# requested, but the content is already updated automatically.
 			ui.message(_("The result of content recognition is already automatically updated"))
 			return
+		# Translators: Reported when a manual recognition refresh begins.
+		ui.message(_("Refreshing recognition"))
 		core.callLater(0, self._recognize, self._onResult)
 
 	def _onResult(self, result: RecognitionResult | Exception):
 		if not self.hasFocus:
 			# The user has dismissed the recognition result.
+			return
+		if isinstance(result, NoTextRecognized):
+			ui.message(_("No text recognized"))
+			if self.recognizer.allowAutoRefresh:
+				self._scheduleRecognize()
 			return
 		if isinstance(result, Exception):
 			log.error(f"Refresh recognition failed: {result}")
@@ -220,6 +331,9 @@ class RefreshableRecogResultNVDAObject(RecogResultNVDAObject, LiveText):
 		self.selection = self.makeTextInfo(self._selection.bookmark)
 		# Tell LiveText that our text has changed.
 		self.event_textChange()
+		if not self.recognizer.allowAutoRefresh:
+			# Translators: Reported when a manual recognition refresh succeeds.
+			ui.message(_("Recognition refreshed"))
 		if self.recognizer.allowAutoRefresh:
 			self._scheduleRecognize()
 
@@ -233,6 +347,8 @@ class RefreshableRecogResultNVDAObject(RecogResultNVDAObject, LiveText):
 			self.startMonitoring()
 
 	def event_loseFocus(self):
+		self._recognitionGeneration += 1
+		self.recognizer.cancel()
 		# note: If monitoring has not been started, this will have no effect.
 		self.stopMonitoring()
 		super().event_loseFocus()
@@ -247,7 +363,7 @@ _activeRecog = None
 api.fakeNVDAObjectClasses.add(RecogResultNVDAObject)
 
 
-def recognizeNavigatorObject(recognizer: ContentRecognizer):
+def _recognizeObject(recognizer: ContentRecognizer, nav):
 	"""User interface function to recognize content in the navigator object.
 	This should be called from a script or in response to a GUI action.
 	@param recognizer: The content recognizer to use.
@@ -258,7 +374,6 @@ def recognizeNavigatorObject(recognizer: ContentRecognizer):
 		# but the user is already reading a content recognition result.
 		ui.message(_("Already in a content recognition result"))
 		return
-	nav = api.getNavigatorObject()
 	if not recognizer.validateObject(nav):
 		return
 	# Translators: Reported when content recognition (e.g. OCR) is attempted,
@@ -281,5 +396,15 @@ def recognizeNavigatorObject(recognizer: ContentRecognizer):
 		_activeRecog.recognizer.cancel()
 	# Translators: Reporting when content recognition (e.g. OCR) begins.
 	ui.message(_("Recognizing"))
-	_activeRecog = RefreshableRecogResultNVDAObject(recognizer=recognizer, imageInfo=imgInfo)
+	_activeRecog = RefreshableRecogResultNVDAObject(recognizer=recognizer, imageInfo=imgInfo, obj=nav)
 	_activeRecog.start()
+
+
+def recognizeNavigatorObject(recognizer: ContentRecognizer):
+	"""Recognize the current navigator object."""
+	_recognizeObject(recognizer, api.getNavigatorObject())
+
+
+def recognizeForegroundWindow(recognizer: ContentRecognizer):
+	"""Recognize the current foreground window."""
+	_recognizeObject(recognizer, api.getForegroundObject())

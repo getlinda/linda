@@ -2951,6 +2951,57 @@ class GlobalCommands(ScriptableObject):
 		else:
 			speech.speakSpelling(focusObject.name, useCharacterDescriptions=repeatCount > 1)
 
+	def _runTesseractRecognition(self, foreground=False):
+		import languageHandler
+		from contentRecog import recogUi
+		from contentRecog.tesseractOcr import TesseractOcr
+		from linuxPlatform import displayServer
+
+		if displayServer.saysWayland():
+			ui.message(_("OCR is not yet supported on Wayland"))
+			return
+
+		obj = api.getForegroundObject() if foreground else api.getNavigatorObject()
+
+		if not isinstance(obj, NVDAObject):
+			ui.message(_("No object to recognize"))
+			return
+
+		if objectBelowLockScreenAndWindowsIsLocked(obj):
+			ui.message(gui.blockAction.Context.WINDOWS_LOCKED.translatedMessage)
+			return
+
+		ocrConfig = config.conf["tesseractOcr"]
+		recognizer = TesseractOcr(
+			language=ocrConfig["language"],
+			foreground=foreground,
+			interfaceLanguage=languageHandler.getLanguage(),
+		)
+		recognizer.autoSayAllOnResult = ocrConfig["autoSayAllOnResult"]
+
+		if foreground:
+			recogUi.recognizeForegroundWindow(recognizer)
+		else:
+			recogUi.recognizeNavigatorObject(recognizer)
+
+	@script(
+		description=_("Recognizes the content of the navigator object using OCR"),
+		category=SCRCAT_TOOLS,
+		gesture="kb:NVDA+r",
+		speakOnDemand=True,
+	)
+	def script_recognizeNavigatorObject(self, gesture):
+		self._runTesseractRecognition()
+
+	@script(
+		description=_("Recognizes the content of the foreground window using OCR"),
+		category=SCRCAT_TOOLS,
+		gesture="kb:NVDA+shift+r",
+		speakOnDemand=True,
+	)
+	def script_recognizeForegroundWindow(self, gesture):
+		self._runTesseractRecognition(foreground=True)
+
 	@staticmethod
 	def _getStatusBarText(setReviewCursor: bool = False) -> str | None:
 		"""Returns text of the current status bar and optionally sets review cursor to it.

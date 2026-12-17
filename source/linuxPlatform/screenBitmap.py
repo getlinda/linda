@@ -80,3 +80,74 @@ class ScreenBitmap:
 def rgbPixelBrightness(p: RGBQuad) -> int:
 	"""Convert an RGBQuad pixel into one grey-scale brightness value."""
 	return int((0.3 * p.rgbBlue) + (0.59 * p.rgbGreen) + (0.11 * p.rgbRed))
+
+
+def capturePillowImage(x, y, width, height):
+	"""Capture screen pixels without allocating per-pixel Python objects."""
+	from PIL import Image
+	from Xlib import X
+
+	from linuxPlatform import displayServer, pointer
+
+	if displayServer.saysWayland():
+		raise RuntimeError("Native Wayland screen capture is not yet implemented")
+
+	if width <= 0 or height <= 0:
+		raise ValueError("Invalid capture dimensions")
+
+	if width * height > 16000000:
+		raise ValueError("Capture area is too large")
+
+	with pointer._lock:
+		connection = pointer._connection()
+		screen = connection.screen()
+		depth = screen.root_depth
+
+		formats = {f.depth: f.bits_per_pixel for f in connection.display.info.pixmap_formats}
+
+		if depth not in (24, 32) or formats.get(depth) != 32:
+			raise RuntimeError("Unsupported screen pixel format")
+
+		geometry = screen.root.get_geometry()
+		left = max(x, 0)
+		top = max(y, 0)
+		right = min(x + width, geometry.width)
+		bottom = min(y + height, geometry.height)
+
+		captureWidth = right - left
+		captureHeight = bottom - top
+
+		if captureWidth <= 0 or captureHeight <= 0:
+			raise RuntimeError("Capture area is outside the screen")
+
+		captured = screen.root.get_image(
+			left,
+			top,
+			captureWidth,
+			captureHeight,
+			X.ZPixmap,
+			0xFFFFFFFF,
+		)
+
+		if captured is None:
+			raise RuntimeError("Screen capture failed")
+
+		data = captured.data
+		littleEndian = connection.display.info.image_byte_order == X.LSBFirst
+
+	rawMode = "BGRX" if littleEndian else "XRGB"
+
+	image = Image.frombytes(
+		"RGB",
+		(captureWidth, captureHeight),
+		data,
+		"raw",
+		rawMode,
+	)
+
+	if left == x and top == y and captureWidth == width and captureHeight == height:
+		return image
+
+	result = Image.new("RGB", (width, height), "black")
+	result.paste(image, (left - x, top - y))
+	return result

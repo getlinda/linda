@@ -234,6 +234,7 @@ config/profileUpgrader.py
 config/registry.py
 contentRecog/__init__.py
 contentRecog/recogUi.py
+contentRecog/tesseractOcr.py
 controlTypes/__init__.py
 controlTypes/deprecatedAliases.py
 controlTypes/descriptionFrom.py

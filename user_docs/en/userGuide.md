@@ -1645,7 +1645,7 @@ You can enable Screen Curtain in the [Privacy and Security category](#PrivacyAnd
 <!-- KC:endInclude -->
 
 When Screen Curtain is enabled, some features that rely on what is literally on screen will not function.
-On supported systems, [Windows OCR](#Win10Ocr) can still be used while Screen Curtain is enabled.
+Linda's [OCR](#Win10Ocr) is unavailable while Screen Curtain is enabled.
 Some screenshot utilities may not work.
 
 Please note that while Windows Magnifier is running and inverted screen colors are being used, Screen Curtain cannot be enabled.
@@ -1743,38 +1743,33 @@ See the [Magnifier settings](#MagnifierSettingsCategory) section for details on 
 
 ## Content Recognition {#ContentRecognition}
 
-When authors don't provide sufficient information for a screen reader user to determine the content of something, various tools can be used to attempt to recognize the content from an image.
-NVDA supports the optical character recognition (OCR) functionality built into Windows 10 and later to recognize text from images.
-Additional content recognizers can be provided in NVDA add-ons.
+Linda provides optical character recognition (OCR) using Tesseract.
+OCR can help read text in images and applications that do not expose accessible text.
 
-When you use a content recognition command, NVDA recognizes content from the current [navigator object](#ObjectNavigation).
-By default, the navigator object follows the system focus or browse mode cursor, so you can usually just move the focus or browse mode cursor where desired.
-For example, if you move the browse mode cursor to a graphic, recognition will recognize content from the graphic by default.
-However, you may wish to use object navigation directly to, for example, recognize the content of an entire application window.
+### Optical Character Recognition (OCR) {#Win10Ocr}
 
-Once recognition is complete, the result will be presented in a document similar to browse mode, allowing you to read the information with cursor keys, etc.
-Pressing enter or space will activate (normally click) the text at the cursor if possible.
-Pressing escape dismisses the recognition result.
-Pressing `NVDA+f5` refreshes the recognition result.
-
-### Windows OCR {#Win10Ocr}
-
-Windows 10 and later includes OCR for many languages.
-NVDA can use this to recognize text from images or inaccessible applications.
-
-You can set the language to use for text recognition in the [Windows OCR category](#Win10OcrSettings) of the [NVDA Settings](#NVDASettings) dialog.
-Additional languages can be installed by opening the Start menu, choosing Settings, selecting Time & Language -> Region & Language and then choosing Add a language.
-
-When you want to monitor constantly changing content, such as when watching a video with subtitles, you can optionally enable automatic refresh of the recognized content.
-This can also be done in the [Windows OCR category](#Win10OcrSettings) of the [NVDA Settings](#NVDASettings) dialog.
-
-On supported systems, Windows OCR can still be used while [Screen Curtain](#VisionScreenCurtain) or NVDA's built-in [Magnifier](#Magnifier) is active.
-External visual aids may be partially or fully incompatible with Windows OCR.
-You may need to disable these aids before proceeding to a recognition.
+OCR currently supports X11 sessions.
+Native Wayland sessions are not supported.
+Tesseract and at least one recognition language must be installed.
 
 <!-- KC:beginInclude -->
-To recognize the text in the current navigator object using Windows OCR, press NVDA+r.
+* To recognize the current navigator object, press NVDA+r.
+* To recognize the foreground window, press NVDA+shift+r.
+* To refresh a recognition result, press NVDA+f5.
 <!-- KC:endInclude -->
+
+Recognition results are presented in a navigable text document.
+Use standard cursor movement, text selection and copying commands to read and copy the recognized text.
+Press Escape to dismiss the result.
+
+Press Enter or Space to attempt to activate the recognized text at the cursor.
+Activation uses screen coordinates and may not work reliably for every control.
+If the source window changes, dismiss the result and start a new recognition.
+
+Recognition accuracy depends on image quality, font size, layout and the selected language.
+OCR is unavailable while Screen Curtain is enabled.
+
+See [OCR settings](#TesseractOcrSettings) to configure recognition.
 
 ## Application Specific Features {#ApplicationSpecificFeatures}
 
@@ -4104,26 +4099,19 @@ You will be asked to confirm before all trusted fingerprints are deleted.
 
 This option is only available if there are trusted fingerprints stored in your configuration.
 
-#### Windows OCR Settings {#Win10OcrSettings}
+#### Optical Character Recognition (OCR) Settings {#TesseractOcrSettings}
 
-The settings in this category allow you to configure [Windows OCR](#Win10Ocr).
-This category contains the following options:
+These settings configure Linda's Tesseract recognition engine.
 
-##### Recognition language {#Win10OcrSettingsRecognitionLanguage}
+##### Recognition language {#TesseractOcrSettingsLanguage}
 
-This combo box allows you to choose the language to be used for text recognition.
-To cycle through available languages from anywhere, please assign a custom gesture using the [Input Gestures dialog](#InputGestures).
+Choose Automatic or one of the installed Tesseract recognition languages.
+Automatic selection prefers the interface language when available, then English, then another installed language.
+Additional recognition languages can be installed using your distribution's package manager.
 
-##### Periodically refresh recognized content {#Win10OcrSettingsAutoRefresh}
+##### Automatically read recognition results {#TesseractOcrSettingsAutoSayAll}
 
-When this checkbox is enabled, NVDA will automatically refresh the recognized content when a recognition result has focus.
-This can be very useful when you want to monitor constantly changing content, such as when watching a video with subtitles.
-The refresh takes place every one and a half seconds.
-This option is disabled by default.
-
-##### Automatically say all on result {#Win10OcrSettingsAutoSayAllOnResult}
-
-This checkbox toggles the automatic reading of all recognized content after a recognition is complete.
+When enabled, Linda automatically reads the recognized text after recognition completes.
 This option is disabled by default.
 
 #### Set Mirror Dialog {#SetURLDialog}

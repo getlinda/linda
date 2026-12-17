@@ -115,46 +115,32 @@ jobs:
         with:
           name: packages-arch
           path: pacotes
+      - name: Prepare the rig container
+        run: |
+          set -eu
+          docker create --name rig --privileged --security-opt seccomp=unconfined             -v "$PWD:/work/linda-x" -v "$PWD/pacotes:/pacotes" archlinux:base-devel sleep inf
+          docker start rig
+          docker exec rig bash -c '
+            set -eu
+            pacman -Sy --noconfirm >/dev/null
+            pacman -S --noconfirm --needed --quiet base-devel git python dbus glib2               pango cairo gdk-pixbuf2 at-spi2-core gtk3 gtk4 qt6-base python-gobject               python-pytest python-configobj python-cryptography python-markdown               python-nh3 python-pyphen python-regex python-requests python-xlib               python-pyserial python-url-normalize python-xkbcommon python-yaml               python-numpy python-setuptools bubblewrap iproute2 util-linux               xorg-server-xvfb xorg-xauth xorg-xwayland sway mutter firefox               chromium brltty python-brltty libyaml wl-clipboard liblouis marco               python-pip >/dev/null
+            pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst /pacotes/linda-2026*.pkg.tar.zst >/dev/null
+            pip install --quiet --break-system-packages schedule
+            mkdir -p /tmp/protocolos
+            curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml               -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml
+            chmod 755 /tmp/protocolos
+            chmod 644 /tmp/protocolos/virtual-keyboard-unstable-v1.xml
+            git config --global --add safe.directory /work/linda-x
+            useradd -m tester
+            su tester -c "git config --global --add safe.directory /work/linda-x"
+          '
       - name: Run the rig
         run: |
           set -eu
-          # O rig (bubblewrap) precisa de namespaces de usuário: só um container
-          # privilegiado os dá, e é assim que o CI do Linda roda a suíte do Linux.
-          docker run --privileged --security-opt seccomp=unconfined --rm             -v "$PWD:/work/linda-x" -v "$PWD/pacotes:/pacotes"             archlinux:base-devel bash -c '
-              set -eu
-              pacman -Sy --noconfirm >/dev/null
-              pacman -S --noconfirm --needed --quiet base-devel git python                 dbus glib2 pango cairo gdk-pixbuf2 at-spi2-core gtk3 gtk4 qt6-base                 python-gobject python-pytest python-configobj python-cryptography                 python-markdown python-nh3 python-pyphen python-regex python-requests                 python-xlib python-pyserial python-url-normalize python-xkbcommon                 python-yaml python-numpy python-setuptools bubblewrap iproute2                 util-linux xorg-server-xvfb xorg-xauth xorg-xwayland sway mutter                 firefox chromium brltty python-brltty libyaml wl-clipboard                 liblouis marco >/dev/null
-              # o unicode-cldr-core não existe no Arch: o CLDR vem do pacote do Linda
-              pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst /pacotes/linda-2026*.pkg.tar.zst >/dev/null
-              pacman -S --noconfirm --needed --quiet python-pip >/dev/null
-              pip install --quiet --break-system-packages schedule
-              # o checkout pertence ao runner, e o container roda como root:
-              # o git recusa o diretório sem esta exceção, e o rig exige um checkout
-              git config --global --add safe.directory /work/linda-x
-              cd /work/linda-x
-              mkdir -p /tmp/protocolos && chmod 755 /tmp/protocolos
-              curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml                 -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml
-              chmod 644 /tmp/protocolos/virtual-keyboard-unstable-v1.xml
-              export LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables
-              # os módulos privados (wx 4.3.2, louis, detect_secrets) e a
-              # biblioteca do liblouis que eles carregam
-              export LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python
-              # o ICU e as tabelas que o devshell do Nix exporta
-              export LINDA_ICU_LIB_DIR=/usr/lib
-              export LINDA_ICU_VERSION_MAJOR=78
-              export LD_LIBRARY_PATH=/usr/lib/linda/python
-              # os dicionários CLDR vêm no pacote linda, não no linda-python
-              export LINDA_CLDR_DIR=/usr/share/linda/cldr
-              export LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml
-              export LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}"
-              export PYTHONPATH=/usr/lib/linda/python
-              # como usuário comum: o Chromium recusa rodar como root e o rig do
-              # devshell do Nix nunca roda como root
-              useradd -m tester
-              chown -R tester /work/linda-x
-              su tester -c 'git config --global --add safe.directory /work/linda-x'
-              su tester -c 'cd /work/linda-x && LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml LINDA_RIG_COMPOSITOR=${{ matrix.compositor }} LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python LINDA_ICU_LIB_DIR=/usr/lib LINDA_ICU_VERSION_MAJOR=78 LD_LIBRARY_PATH=/usr/lib/linda/python PYTHONPATH=/usr/lib/linda/python tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}'
-            '
+          docker exec -e LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables             -e LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml             -e LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}"             -e LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python             -e LINDA_ICU_LIB_DIR=/usr/lib -e LINDA_ICU_VERSION_MAJOR=78             -e LINDA_CLDR_DIR=/usr/share/linda/cldr             -e LD_LIBRARY_PATH=/usr/lib/linda/python             -e PYTHONPATH=/usr/lib/linda/python             rig su tester -c 'cd /work/linda-x && tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}'
+      - name: Remove the rig container
+        if: always()
+        run: docker rm -f rig
 
   install:
     needs: build

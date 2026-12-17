@@ -123,7 +123,7 @@ jobs:
           docker exec rig bash -c '
             set -eu
             pacman -Sy --noconfirm >/dev/null
-            pacman -S --noconfirm --needed --quiet base-devel git python dbus glib2               pango cairo gdk-pixbuf2 at-spi2-core gtk3 gtk4 qt6-base python-gobject               python-pytest python-configobj python-cryptography python-markdown               python-nh3 python-pyphen python-regex python-requests python-xlib               python-pyserial python-url-normalize python-xkbcommon python-yaml               python-numpy python-setuptools bubblewrap iproute2 util-linux               xorg-server-xvfb xorg-xauth xorg-xwayland sway mutter firefox               chromium electron flatpak brltty python-brltty libyaml wl-clipboard liblouis marco               python-pip >/dev/null
+            pacman -S --noconfirm --needed --quiet base-devel git python dbus glib2               pango cairo gdk-pixbuf2 at-spi2-core gtk3 gtk4 qt6-base python-gobject               python-pytest python-configobj python-cryptography python-markdown               python-nh3 python-pyphen python-regex python-requests python-xlib               python-pyserial python-url-normalize python-xkbcommon python-yaml               python-numpy python-pywayland python-setuptools bubblewrap iproute2 util-linux               xorg-server-xvfb xorg-xauth xorg-xwayland sway mutter firefox               chromium electron flatpak brltty python-brltty libyaml wl-clipboard liblouis marco               python-pip >/dev/null
             pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst /pacotes/linda-2026*.pkg.tar.zst >/dev/null
             pip install --quiet --break-system-packages schedule
             mkdir -p /tmp/protocolos

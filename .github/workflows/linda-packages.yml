@@ -82,6 +82,53 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # O rig dos testes (X11, Mutter e sway) roda a suíte do Linux em containers
+  # privilegiados: bubblewrap precisa de namespaces de usuário, que o container
+  # comum não dá. Sem ele os testes Wayland, braille e de teclado não rodam.
+  rig:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suíte: "tests/linux/test_wayland*.py"
+            compositor: mutter
+          - suíte: "tests/linux/test_wayland*.py"
+            compositor: sway
+          - suíte: "tests/linux/test_brlapiSockets.py tests/linux/test_brlttyInput.py"
+            compositor: ""
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-arch
+          path: pacotes
+      - name: Run the rig
+        run: |
+          set -eu
+          # O rig (bubblewrap) precisa de namespaces de usuário: só um container
+          # privilegiado os dá, e é assim que o CI do Linda roda a suíte do Linux.
+          docker run --privileged --security-opt seccomp=unconfined --rm             -v "$PWD:/work/linda-x" -v "$PWD/pacotes:/pacotes"             archlinux:base-devel bash -c '
+              set -eu
+              pacman -Sy --noconfirm >/dev/null
+              pacman -S --noconfirm --needed --quiet base-devel git python                 dbus glib2 pango cairo gdk-pixbuf2 at-spi2-core gtk3 gtk4 qt6-base                 python-gobject python-pytest python-configobj python-cryptography                 python-markdown python-nh3 python-pyphen python-regex python-requests                 python-xlib python-pyserial python-url-normalize python-xkbcommon                 python-yaml python-numpy python-setuptools bubblewrap iproute2                 util-linux xorg-server-xvfb xorg-xauth xorg-xwayland sway mutter                 firefox chromium brltty python-brltty libyaml wl-clipboard                 liblouis unicode-cldr-core marco >/dev/null
+              pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst >/dev/null
+              pip install --quiet --break-system-packages schedule
+              cd /work/linda-x
+              mkdir -p /tmp/protocolos
+              curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml                 -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml
+              export LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables
+              # os módulos privados (wx 4.3.2, louis, detect_secrets) e a
+              # biblioteca do liblouis que eles carregam
+              export LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python
+              export LD_LIBRARY_PATH=/usr/lib/linda/python
+              export LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml
+              export LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}"
+              export PYTHONPATH=/usr/lib/linda/python
+              tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suíte }}
+            '
+
   install:
     needs: build
     runs-on: ubuntu-24.04

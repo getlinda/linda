@@ -132,8 +132,9 @@ jobs:
               # o git recusa o diretório sem esta exceção, e o rig exige um checkout
               git config --global --add safe.directory /work/linda-x
               cd /work/linda-x
-              mkdir -p /tmp/protocolos
+              mkdir -p /tmp/protocolos && chmod 755 /tmp/protocolos
               curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml                 -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml
+              chmod 644 /tmp/protocolos/virtual-keyboard-unstable-v1.xml
               export LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables
               # os módulos privados (wx 4.3.2, louis, detect_secrets) e a
               # biblioteca do liblouis que eles carregam

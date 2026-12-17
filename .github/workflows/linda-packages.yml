@@ -127,7 +127,10 @@ jobs:
             pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst /pacotes/linda-2026*.pkg.tar.zst >/dev/null
             pip install --quiet --break-system-packages schedule
             # o rig roda como root no container: o Electron exige --no-sandbox
-            printf '#!/bin/sh\nexec /usr/bin/electron --no-sandbox "$@"\n' > /usr/local/bin/electron
+            cat > /usr/local/bin/electron <<'WRAPPER'
+            #!/bin/sh
+            exec /usr/bin/electron --no-sandbox "$@"
+            WRAPPER
             chmod +x /usr/local/bin/electron
             mkdir -p /tmp/protocolos
             curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml               -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml

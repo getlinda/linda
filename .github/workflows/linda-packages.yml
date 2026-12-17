@@ -138,6 +138,9 @@ jobs:
               # os módulos privados (wx 4.3.2, louis, detect_secrets) e a
               # biblioteca do liblouis que eles carregam
               export LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python
+              # o ICU e as tabelas que o devshell do Nix exporta
+              export LINDA_ICU_LIB_DIR=/usr/lib
+              export LINDA_ICU_VERSION_MAJOR=78
               export LD_LIBRARY_PATH=/usr/lib/linda/python
               # os dicionários CLDR vêm no pacote linda, não no linda-python
               export LINDA_CLDR_DIR=/usr/share/linda/cldr

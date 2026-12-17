@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -41,18 +41,29 @@ jobs:
             receita: debian
             python: py313
             artefato: debian
+            os: ubuntu-24.04
           - image: ubuntu:26.04
             receita: debian
             python: py314
             artefato: ubuntu
+            os: ubuntu-24.04
           - image: fedora:43
             receita: rpm
             python: py314
             artefato: rpm
+            os: ubuntu-24.04
           - image: archlinux:base-devel
             receita: arch
             python: py314
             artefato: arch
+            os: ubuntu-24.04
+          # ARM64: o mesmo build num runner arm, para provar que os pacotes
+          # compilam e instalam fora do x86-64
+          - image: debian:trixie
+            receita: debian
+            python: py313
+            artefato: debian-arm64
+            os: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v5
       - name: Free up disk space
@@ -138,7 +149,7 @@ jobs:
 
   install:
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     container: ${{ matrix.image }}
     strategy:
       fail-fast: false
@@ -149,6 +160,7 @@ jobs:
             private: /usr/lib/x86_64-linux-gnu/linda/python
             install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
             remove: apt-get purge --yes linda linda-python
+            os: ubuntu-24.04
           - image: ubuntu:26.04
             artifact: packages-ubuntu
             private: /usr/lib/x86_64-linux-gnu/linda/python
@@ -156,11 +168,19 @@ jobs:
             # a imagem do Ubuntu tira /usr/share/doc/* e as traduções pelo dpkg.cfg
             preparar: rm -f /etc/dpkg/dpkg.cfg.d/excludes
             remove: apt-get purge --yes linda linda-python
+            os: ubuntu-24.04
+          - image: debian:13
+            artifact: packages-debian-arm64
+            private: /usr/lib/aarch64-linux-gnu/linda/python
+            install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
+            remove: apt-get purge --yes linda linda-python
+            os: ubuntu-24.04-arm
           - image: fedora:43
             artifact: packages-rpm
             private: /usr/lib64/linda/python
             install: dnf install --assumeyes --setopt=tsflags= ./linda-python-*.rpm ./linda-2026*.rpm
             remove: dnf remove --assumeyes linda linda-python
+            os: ubuntu-24.04
           - image: archlinux:base
             artifact: packages-arch
             private: /usr/lib/linda/python
@@ -169,6 +189,8 @@ jobs:
               sed -i -E 's|^NoExtract.*usr/share/doc.*|NoExtract = usr/share/help/* !usr/share/help/en* !usr/share/help/C/* usr/share/gtk-doc/html/*|' /etc/pacman.conf &&
               pacman -U --noconfirm ./linda-python-*.pkg.tar.zst ./linda-2026*.pkg.tar.zst
             remove: pacman -R --noconfirm linda linda-python
+            os: ubuntu-24.04
+
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -232,6 +254,10 @@ jobs:
         with:
           name: packages-ubuntu
           path: dist-ubuntu
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-debian-arm64
+          path: dist-arm64
       - name: Names without the version, and the checksums
         run: |
           set -eu
@@ -245,6 +271,8 @@ jobs:
           # Ubuntu's build of the same reader, under names of its own
           cp "../dist-ubuntu/$(cd ../dist-ubuntu && ls linda-python_*.deb)" linda-python_ubuntu_amd64.deb
           cp "../dist-ubuntu/$(cd ../dist-ubuntu && ls linda_2*.deb)" linda_ubuntu_amd64.deb
+          cp "../dist-arm64/$(cd ../dist-arm64 && ls linda-python_*.deb)" linda-python_arm64.deb
+          cp "../dist-arm64/$(cd ../dist-arm64 && ls linda_2*.deb)" linda_arm64.deb
           sha256sum * > SHA256SUMS
       - name: Point the tag at this commit
         run: |

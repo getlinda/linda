@@ -203,7 +203,7 @@ find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
-L_DEPS="python3, python3-configobj, python3-cryptography, python3-gobject, at-spi2-core, gtk3, python3-louis, espeak-ng, libicu, liblouis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-pyserial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pillow, python3-pyyaml, python3-six, linda-python = 4.3.2-1"
+L_DEPS="python3, python3-configobj, python3-cryptography, python3-cffi, python3-gobject, at-spi2-core, gtk3, python3-louis, espeak-ng, libicu, liblouis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-pyserial, python3-url-normalize, python3-xkbcommon, python3-xlib, python3-numpy, python3-pillow, python3-pyyaml, python3-six, linda-python = 4.3.2-1"
 [ -n "$L_LIBS" ] && L_DEPS="$L_DEPS, $L_LIBS"
 (cd "$STAGE" && find usr -type f -o -type l) | sed 's|^|/|' > "$WORK/linda.files"
 # rpmbuild compresses the man pages (brp-compress): the list uses a glob

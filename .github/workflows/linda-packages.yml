@@ -136,7 +136,7 @@ jobs:
             curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml               -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml
             chmod 755 /tmp/protocolos
             chmod 644 /tmp/protocolos/virtual-keyboard-unstable-v1.xml
-            git config --global --add safe.directory /work/linda-x
+            git config --system --add safe.directory /work/linda-x
           '
       - name: Run the rig
         run: |

@@ -114,7 +114,7 @@ jobs:
               pacman -Sy --noconfirm >/dev/null
               pacman -S --noconfirm --needed --quiet base-devel git python                 dbus glib2 pango cairo gdk-pixbuf2 at-spi2-core gtk3 gtk4 qt6-base                 python-gobject python-pytest python-configobj python-cryptography                 python-markdown python-nh3 python-pyphen python-regex python-requests                 python-xlib python-pyserial python-url-normalize python-xkbcommon                 python-yaml python-numpy python-setuptools bubblewrap iproute2                 util-linux xorg-server-xvfb xorg-xauth xorg-xwayland sway mutter                 firefox chromium brltty python-brltty libyaml wl-clipboard                 liblouis marco >/dev/null
               # o unicode-cldr-core não existe no Arch: o CLDR vem do pacote do Linda
-              pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst >/dev/null
+              pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst /pacotes/linda-2026*.pkg.tar.zst >/dev/null
               pacman -S --noconfirm --needed --quiet python-pip >/dev/null
               pip install --quiet --break-system-packages schedule
               # o checkout pertence ao runner, e o container roda como root:
@@ -128,6 +128,8 @@ jobs:
               # biblioteca do liblouis que eles carregam
               export LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python
               export LD_LIBRARY_PATH=/usr/lib/linda/python
+              # os dicionários CLDR vêm no pacote linda, não no linda-python
+              export LINDA_CLDR_DIR=/usr/share/linda/cldr
               export LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml
               export LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}"
               export PYTHONPATH=/usr/lib/linda/python

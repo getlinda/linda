@@ -41,6 +41,9 @@ CHROMIUM_SWITCHES = (
 	"--no-default-browser-check",
 	"--disable-search-engine-choice-screen",
 	"--disable-gpu",
+	# The rig runs as root in a container (bubblewrap in Arch is not setuid), and
+	# Chromium refuses that without this. Harmless elsewhere: it is the only sandbox.
+	"--no-sandbox",
 	"--password-store=basic",
 	"--disable-sync",
 	"--disable-background-networking",

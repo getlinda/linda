@@ -164,7 +164,7 @@ DESTDIR="$PKG_L" meson install -C build-arch --no-rebuild
 find "$PKG_L/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$PKG_L/usr/share/linda/linda.py"
 
-L_DEPS="python python-configobj python-cryptography python-gobject gtk3 at-spi2-core python-markdown python-pyphen python-regex python-requests python-pyserial python-xlib python-numpy python-pillow python-yaml python-six linda-python espeak-ng liblouis pipewire icu unicode-cldr hicolor-icon-theme $(lib_depends "$PKG_L")"
+L_DEPS="python python-configobj python-cryptography python-cffi python-gobject gtk3 at-spi2-core python-markdown python-pyphen python-regex python-requests python-pyserial python-xlib python-numpy python-pillow python-yaml python-six linda-python espeak-ng liblouis pipewire icu unicode-cldr hicolor-icon-theme $(lib_depends "$PKG_L")"
 escrever_pkginfo "$PKG_L" linda "$PKG_VERSION-1" "Linux screen reader based on NVDA" $L_DEPS
 empacotar "$PKG_L" "$OUT/linda-$PKG_VERSION-1-$ARCH_PKG.pkg.tar.zst"
 log "linda-$PKG_VERSION-1-$ARCH_PKG.pkg.tar.zst pronto em $OUT"

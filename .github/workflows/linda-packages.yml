@@ -57,6 +57,13 @@ jobs:
             python: py314
             artefato: arch
             os: ubuntu-24.04
+          # Kali: Debian-based, mas com ICU 78 e alguns python3-* diferentes do
+          # Debian 13 (a receita debian detecta as dependências do container)
+          - image: kalilinux/kali-rolling
+            receita: debian
+            python: py314
+            artefato: kali
+            os: ubuntu-24.04
           # ARM64: o mesmo build num runner arm, para provar que os pacotes
           # compilam e instalam fora do x86-64
           - image: debian:trixie

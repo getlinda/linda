@@ -117,6 +117,9 @@ jobs:
               pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst >/dev/null
               pacman -S --noconfirm --needed --quiet python-pip >/dev/null
               pip install --quiet --break-system-packages schedule
+              # o checkout pertence ao runner, e o container roda como root:
+              # o git recusa o diretório sem esta exceção, e o rig exige um checkout
+              git config --global --add safe.directory /work/linda-x
               cd /work/linda-x
               mkdir -p /tmp/protocolos
               curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml                 -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml

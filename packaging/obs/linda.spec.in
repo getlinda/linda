@@ -70,6 +70,8 @@ Requires:       python313-url-normalize
 Requires:       python313-xkbcommon
 Requires:       typelib-1_0-Atspi-2_0
 Requires:       typelib-1_0-Gtk-3_0
+Requires:       tesseract-ocr
+Recommends:     tesseract-ocr-traineddata-eng
 Recommends:     libpulse0
 Recommends:     linda-keyd
 Recommends:     python3-brlapi

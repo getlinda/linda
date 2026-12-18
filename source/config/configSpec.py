@@ -355,6 +355,10 @@ schemaVersion = integer(min=0, default={latestSchemaVersion})
 	bdDetect = boolean(default=False)
 	magnifier = boolean(default=False)
 
+[tesseractOcr]
+	language = string(default="")
+	autoSayAllOnResult = boolean(default=false)
+
 [uwpOcr]
 	language = string(default="")
 	autoRefresh = boolean(default=false)

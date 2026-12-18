@@ -16,6 +16,7 @@
   pipewire,
   gettext,
   makeWrapper,
+  tesseract,
   wrapGAppsHook3,
   gobject-introspection,
   at-spi2-core,
@@ -227,6 +228,7 @@ stdenv.mkDerivation {
   postFixup = lib.optionalString (!librariesOnly) (
     lib.concatMapStrings (name: ''
       wrapProgram $out/bin/${name} \
+        --prefix PATH : ${lib.makeBinPath [ tesseract ]} \
         "''${gappsWrapperArgs[@]}" \
         ${lib.concatMapStringsSep " " (n: "--unset ${n}") callerVariablesCleared}
     '') (lib.attrNames programs)

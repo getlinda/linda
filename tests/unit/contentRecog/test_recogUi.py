@@ -24,6 +24,7 @@ class TestRecognize(unittest.TestCase):
 		recognizer = Mock()
 		result = SimpleNamespace(
 			result=None,
+			_recognitionGeneration=0,
 			imageInfo=object(),
 			recognizer=recognizer,
 		)

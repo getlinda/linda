@@ -65,6 +65,7 @@
             mdx-truly-sane-lists
             nh3
             parameterized
+            pillow
             psutil
             pygobject3
             pymdown-extensions
@@ -297,6 +298,7 @@
               # Another program's side of the clipboard, for the clipboard tests,
               # on X and on Wayland.
               xclip
+              tesseract
               wl-clipboard
               # tests/linux/rig creates its sandbox with Bubblewrap.
               bubblewrap

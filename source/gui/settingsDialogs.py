@@ -3497,6 +3497,69 @@ class SoundThemesPanel(SettingsPanel):
 		self._soundThemes.save()
 
 
+class TesseractOcrSettingsPanel(SettingsPanel):
+	# Translators: The title of the OCR settings category.
+	title = _("Optical Character Recognition (OCR)")
+	helpId = "TesseractOcrSettings"
+
+	def makeSettings(self, settingsSizer):
+		from contentRecog.tesseractOcr import getInstalledLanguages
+
+		sHelper = guiHelper.BoxSizerHelper(self, sizer=settingsSizer)
+		ocrConfig = config.conf["tesseractOcr"]
+		installed = getInstalledLanguages()
+		configured = ocrConfig["language"]
+
+		self._languageIds = [""] + installed
+		labels = [_("Automatic")] + installed
+
+		if configured and configured not in installed:
+			self._languageIds.append(configured)
+			labels.append(
+				_("%s (not installed)") % configured
+			)
+
+		self.languageChoice = sHelper.addLabeledControl(
+			_("&Recognition language:"),
+			wx.Choice,
+			choices=labels,
+		)
+		self.languageChoice.SetSelection(
+			self._languageIds.index(configured)
+		)
+
+		if not installed:
+			sHelper.addItem(
+				wx.StaticText(
+					self,
+					label=_(
+						"No Tesseract recognition languages are available."
+					),
+				)
+			)
+
+		self.autoReadCheckBox = sHelper.addItem(
+			wx.CheckBox(
+				self,
+				label=_("Automatically &read recognition results"),
+			)
+		)
+		self.autoReadCheckBox.SetValue(
+			ocrConfig["autoSayAllOnResult"]
+		)
+
+	def onSave(self):
+		ocrConfig = config.conf["tesseractOcr"]
+		selection = self.languageChoice.GetSelection()
+
+		if selection != wx.NOT_FOUND:
+			ocrConfig["language"] = self._languageIds[selection]
+
+		ocrConfig["autoSayAllOnResult"] = (
+			self.autoReadCheckBox.IsChecked()
+		)
+
+
 class ResourceMonitorPanel(SettingsPanel):
 	# Translators: This is the label for the Resource Monitor settings panel.
 	title = _("Resource Monitor")
@@ -5783,6 +5846,7 @@ class NVDASettingsDialog(MultiCategorySettingsDialog):
 		DocumentNavigationPanel,
 		RemoteSettingsPanel,
 		ResourceMonitorPanel,
+		TesseractOcrSettingsPanel,
 	]
 	# Visual Highlight is the only vision enhancement provider Linda comes with.
 	if not platformFeatures.isSupported(Feature.VISUAL_HIGHLIGHT):

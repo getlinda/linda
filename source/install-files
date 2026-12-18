@@ -234,6 +234,7 @@ config/profileUpgrader.py
 config/registry.py
 contentRecog/__init__.py
 contentRecog/recogUi.py
+contentRecog/tesseractOcr.py
 controlTypes/__init__.py
 controlTypes/deprecatedAliases.py
 controlTypes/descriptionFrom.py
@@ -366,6 +367,7 @@ linuxPlatform/keys/waylandEnvironment.py
 linuxPlatform/keys/waylandKeymap.py
 linuxPlatform/keys/waylandRoute.py
 linuxPlatform/keys/x11.py
+linuxPlatform/kwinScreenshot.py
 linuxPlatform/launcher.py
 linuxPlatform/logSupport.py
 linuxPlatform/logView.py
@@ -375,6 +377,10 @@ linuxPlatform/modalDialogs.py
 linuxPlatform/nvdaAddonStore.py
 linuxPlatform/ownGui.py
 linuxPlatform/pointer.py
+linuxPlatform/portalActivation.py
+linuxPlatform/portalAuthorization.py
+linuxPlatform/portalRemoteDesktop.py
+linuxPlatform/portalScreenCast.py
 linuxPlatform/posixLocale.py
 linuxPlatform/power.py
 linuxPlatform/processes.py

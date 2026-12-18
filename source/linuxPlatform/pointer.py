@@ -204,6 +204,39 @@ def _clientWindow(connection, window, depth: int = 3):
 	return None
 
 
+def windowAt(x: int, y: int) -> int | None:
+	"""Return the managed client on the window path at a screen point."""
+	from Xlib import X
+
+	with _lock:
+		connection = _connection()
+		root = connection.screen().root
+		geometry = root.get_geometry()
+
+		if not (0 <= x < geometry.width and 0 <= y < geometry.height):
+			return None
+
+		stateAtom = connection.intern_atom("WM_STATE")
+		window = root
+
+		for _ in range(64):
+			child = window.translate_coords(root, x, y).child
+			if not child:
+				return None
+
+			window = child
+
+			if window.get_attributes().map_state != X.IsViewable:
+				return None
+
+			if window.get_full_property(
+				stateAtom, X.AnyPropertyType
+			) is not None:
+				return window.id
+
+		return None
+
+
 def processAt(x: int, y: int) -> int | None:
 	"""The process whose window is uppermost at (x, y) on the screen, as its _NET_WM_PID says; None when
 	no window there says."""

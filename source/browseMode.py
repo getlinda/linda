@@ -382,6 +382,9 @@ class BrowseModeTreeInterceptor(treeInterceptorHandler.TreeInterceptor):
 			controlTypes.Role.MENUITEM,
 			controlTypes.Role.RADIOMENUITEM,
 			controlTypes.Role.CHECKMENUITEM,
+			# Firefox on Wayland focuses the menu itself (<ul role="menu">), which
+			# AT-SPI reports as a popup menu, not its item.
+			controlTypes.Role.POPUPMENU,
 			controlTypes.Role.TABLECELL,
 		},
 	)
@@ -815,9 +818,15 @@ class BrowseModeTreeInterceptor(treeInterceptorHandler.TreeInterceptor):
 		if not self.passThrough or self.disableAutoPassThrough:
 			return gesture.send()
 		# #3215 ARIA menus should get the Escape key unconditionally so they can handle it without invoking browse mode first
+		# The focus can be the menu container itself rather than its item (Chromium and
+		# Firefox on Wayland report <ul role="menu"> as focused), so the ancestors count too.
 		obj = api.getFocusObject()
-		if obj and obj.role in self.IGNORE_DISABLE_PASS_THROUGH_WHEN_FOCUSED_ROLES:
-			return gesture.send()
+		visitado = 0
+		while obj is not None and visitado < 6:
+			if obj.role in self.IGNORE_DISABLE_PASS_THROUGH_WHEN_FOCUSED_ROLES:
+				return gesture.send()
+			obj = obj.parent
+			visitado += 1
 		self.passThrough = False
 		self.disableAutoPassThrough = False
 		reportPassThrough(self)

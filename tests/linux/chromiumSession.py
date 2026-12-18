@@ -41,6 +41,8 @@ CHROMIUM_SWITCHES = (
 	"--no-default-browser-check",
 	"--disable-search-engine-choice-screen",
 	"--disable-gpu",
+	# The rig runs as root in a container, and Chromium refuses that without this.
+	"--no-sandbox",
 	"--password-store=basic",
 	"--disable-sync",
 	"--disable-background-networking",

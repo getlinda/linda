@@ -1,0 +1,297 @@
+# Linda's packages for Debian and Ubuntu, Fedora and Arch Linux: built with each
+# distribution's own tools in a container of it, installed and removed in containers of
+# each distribution, and published from main as the assets of the release tagged linda,
+# whose addresses stay the same from one build to the next.
+#
+# Each distribution gets its own build: the packages name their shared libraries
+# (Debian 13's liblouis20 and libicu76 are not Ubuntu 25.10's).
+name: linda packages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - meson.build
+      - meson.options
+      - source/**
+      - engine/**
+      - linux/**
+      - packaging/**
+      - tools/**
+      - user_docs/**
+      - .github/workflows/linda-packages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A run publishing while another replaces the same assets could leave a mixed set.
+concurrency:
+  group: linda-packages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:trixie
+            receita: debian
+            python: py313
+            artefato: debian
+            os: ubuntu-24.04
+          - image: ubuntu:26.04
+            receita: debian
+            python: py314
+            artefato: ubuntu
+            os: ubuntu-24.04
+          - image: fedora:43
+            receita: rpm
+            python: py314
+            artefato: rpm
+            os: ubuntu-24.04
+          - image: archlinux:base-devel
+            receita: arch
+            python: py314
+            artefato: arch
+            os: ubuntu-24.04
+          # Kali: Debian-based, mas com ICU 78 e alguns python3-* diferentes do
+          # Debian 13 (a receita debian detecta as dependências do container)
+          - image: kalilinux/kali-rolling
+            receita: debian
+            python: py314
+            artefato: kali
+            os: ubuntu-24.04
+          # ARM64: o mesmo build num runner arm, para provar que os pacotes
+          # compilam e instalam fora do x86-64
+          - image: debian:trixie
+            receita: debian
+            python: py313
+            artefato: debian-arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift \
+            /opt/google/chrome /usr/local/share/chromium || true
+          df -h /
+      - name: Cache the wxPython build
+        uses: actions/cache@v4
+        with:
+          path: ~/wx-cache/wxpython-4.3.2/wx
+          # por distribuição: o wx compila contra as bibliotecas dela (o
+          # libjpeg.so.8 do Ubuntu não existe no Fedora)
+          key: wxpython-4.3.2-${{ matrix.python }}-${{ matrix.receita }}-${{ matrix.image }}-${{ runner.arch }}-gtk3
+      - name: Build the packages
+        env:
+          WX_BUILD: /home/runner/wx-cache
+        run: |
+          mkdir -p dist
+          docker run --rm -e WX_BUILD=/wx -v "$PWD:/src" -v "$PWD/dist:/out" \
+            -v "$HOME/wx-cache:/wx" "${{ matrix.image }}" \
+            bash "/src/packaging/${{ matrix.receita }}/build.sh" /out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.artefato }}
+          path: dist/*
+          if-no-files-found: error
+
+  # O rig dos testes (X11, Mutter e sway) roda a suíte do Linux em containers
+  # privilegiados: bubblewrap precisa de namespaces de usuário, que o container
+  # comum não dá. Sem ele os testes Wayland, braille e de teclado não rodam.
+  rig:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: "tests/linux/test_wayland*.py"
+            compositor: mutter
+          - suite: "tests/linux/test_wayland*.py"
+            compositor: sway
+          - suite: "tests/linux/test_brlapiSockets.py tests/linux/test_brlttyInput.py"
+            compositor: ""
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-arch
+          path: pacotes
+      - name: Prepare the rig container
+        run: |
+          set -eu
+          docker create --name rig --privileged --security-opt seccomp=unconfined             -v "$PWD:/work/linda-x" -v "$PWD/pacotes:/pacotes" archlinux:base-devel sleep inf
+          docker start rig
+          docker exec rig bash -c '
+            set -eu
+            pacman -Sy --noconfirm >/dev/null
+            pacman -S --noconfirm --needed --quiet base-devel git python dbus glib2               pango cairo gdk-pixbuf2 at-spi2-core gtk3 gtk4 qt6-base python-gobject               python-pytest python-configobj python-cryptography python-markdown               python-nh3 python-pyphen python-regex python-requests python-xlib               python-pyserial python-url-normalize python-xkbcommon python-yaml               python-numpy python-pywayland python-setuptools bubblewrap iproute2 util-linux               xorg-server-xvfb xorg-xauth xorg-xwayland sway mutter firefox               chromium electron flatpak brltty python-brltty libyaml wl-clipboard liblouis marco               python-pip >/dev/null
+            pacman -U --noconfirm /pacotes/linda-python-*.pkg.tar.zst /pacotes/linda-2026*.pkg.tar.zst >/dev/null
+            pip install --quiet --break-system-packages schedule
+            mkdir -p /tmp/protocolos
+            curl -fsSL https://raw.githubusercontent.com/swaywm/wlroots/master/protocol/virtual-keyboard-unstable-v1.xml               -o /tmp/protocolos/virtual-keyboard-unstable-v1.xml
+            chmod 755 /tmp/protocolos
+            chmod 644 /tmp/protocolos/virtual-keyboard-unstable-v1.xml
+            git config --system --add safe.directory /work/linda-x
+          '
+      - name: Run the rig
+        run: |
+          set -eu
+          # o rig roda como root no container: o Electron exige --no-sandbox
+          printf '#!/bin/sh\nexec /usr/bin/electron --no-sandbox "$@"\n' > electron-wrapper
+          chmod +x electron-wrapper
+          docker cp electron-wrapper rig:/usr/local/bin/electron
+          docker exec -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=* -e LINDA_LOUIS_TABLES_DIR=/usr/share/liblouis/tables -e LINDA_VIRTUAL_KEYBOARD_PROTOCOL=/tmp/protocolos/virtual-keyboard-unstable-v1.xml -e LINDA_RIG_COMPOSITOR="${{ matrix.compositor }}" -e LINDA_PRIVATE_MODULES_DIR=/usr/lib/linda/python -e LINDA_ICU_LIB_DIR=/usr/lib -e LINDA_ICU_VERSION_MAJOR=78 -e LINDA_CLDR_DIR=/usr/share/linda/cldr -e LD_LIBRARY_PATH=/usr/lib/linda/python -e PYTHONPATH=/usr/lib/linda/python -e LINDA_VBUF_LIB=/usr/lib/linda/libnvdaVbuf.so -e LINDA_VBUF_ENGINE=/usr/lib/linda/libbre_vbuf.so -e LINDA_PWSINK_LIB=/usr/lib/linda/libpwsink.so rig bash -c 'cd /work/linda-x && tests/linux/rig --bind /tmp/protocolos python3 -m pytest -q ${{ matrix.suite }}'
+      - name: Remove the rig container
+        if: always()
+        run: docker rm -f rig
+
+  install:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:13
+            artifact: packages-debian
+            private: /usr/lib/x86_64-linux-gnu/linda/python
+            install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
+            remove: apt-get purge --yes linda linda-python
+            os: ubuntu-24.04
+          - image: ubuntu:26.04
+            artifact: packages-ubuntu
+            private: /usr/lib/x86_64-linux-gnu/linda/python
+            install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
+            # a imagem do Ubuntu tira /usr/share/doc/* e as traduções pelo dpkg.cfg
+            preparar: rm -f /etc/dpkg/dpkg.cfg.d/excludes
+            remove: apt-get purge --yes linda linda-python
+            os: ubuntu-24.04
+          - image: debian:13
+            artifact: packages-debian-arm64
+            private: /usr/lib/aarch64-linux-gnu/linda/python
+            install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
+            remove: apt-get purge --yes linda linda-python
+            os: ubuntu-24.04-arm
+          - image: fedora:43
+            artifact: packages-rpm
+            private: /usr/lib64/linda/python
+            install: dnf install --assumeyes --setopt=tsflags= ./linda-python-*.rpm ./linda-2026*.rpm
+            remove: dnf remove --assumeyes linda linda-python
+            os: ubuntu-24.04
+          - image: archlinux:base
+            artifact: packages-arch
+            private: /usr/lib/linda/python
+            install: >-
+              pacman -Sy --noconfirm archlinux-keyring && pacman -Sy --noconfirm &&
+              sed -i -E 's|^NoExtract.*usr/share/doc.*|NoExtract = usr/share/help/* !usr/share/help/en* !usr/share/help/C/* usr/share/gtk-doc/html/*|' /etc/pacman.conf &&
+              pacman -U --noconfirm ./linda-python-*.pkg.tar.zst ./linda-2026*.pkg.tar.zst
+            remove: pacman -R --noconfirm linda linda-python
+            os: ubuntu-24.04
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+      - name: Prepare
+        if: matrix.preparar != ''
+        run: ${{ matrix.preparar }}
+      - name: Install
+        run: ${{ matrix.install }}
+      - name: Check the installed files
+        env:
+          PRIVATE: ${{ matrix.private }}
+        run: |
+          set -eux
+          test -x /usr/bin/linda
+          test -f /usr/share/linda/cldr/en.dic
+          test -s /usr/share/linda/mathcatAssets/Rules/Languages/en/SimpleSpeak_Rules.yaml
+          test -s /usr/share/doc/linda/en/userGuide.html
+          test -f /usr/share/applications/linda.desktop
+          test -f /usr/share/metainfo/io.github.mudb0y.linda.metainfo.xml
+          python3 -I -B /usr/share/linda/linda.py --help >/dev/null
+          PYTHONPATH="$PRIVATE" python3 -B -c \
+            "import wx, detect_secrets; assert wx.VERSION[:3] >= (4, 3, 2)"
+      - name: Remove
+        run: ${{ matrix.remove }}
+      - name: Check that nothing is left
+        run: |
+          set -eu
+          # só arquivos: diretórios vazios e __pycache__ de execução ficam
+          sobra=$(find /usr/bin/linda /usr/share/linda /usr/lib/linda \
+            /usr/lib64/linda /usr/lib/x86_64-linux-gnu/linda -type f 2>/dev/null \
+            | head -5 | tr '\n' ' ')
+          if [ -n "$sobra" ]; then
+            echo "left behind: $sobra"
+            exit 1
+          fi
+
+  publish:
+    needs: [build, install]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-debian
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-rpm
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-arch
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-ubuntu
+          path: dist-ubuntu
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-debian-arm64
+          path: dist-arm64
+      - name: Names without the version, and the checksums
+        run: |
+          set -eu
+          cd dist
+          cp "$(ls linda-python_*.deb)" linda-python_amd64.deb
+          cp "$(ls linda_2*.deb)" linda_amd64.deb
+          cp "$(ls linda-python-*.rpm)" linda-python-x86_64.rpm
+          cp "$(ls linda-2*.rpm)" linda-x86_64.rpm
+          cp "$(ls linda-python-*.pkg.tar.zst)" linda-python-x86_64.pkg.tar.zst
+          cp "$(ls linda-2026*.pkg.tar.zst)" linda-x86_64.pkg.tar.zst
+          # Ubuntu's build of the same reader, under names of its own
+          cp "../dist-ubuntu/$(cd ../dist-ubuntu && ls linda-python_*.deb)" linda-python_ubuntu_amd64.deb
+          cp "../dist-ubuntu/$(cd ../dist-ubuntu && ls linda_2*.deb)" linda_ubuntu_amd64.deb
+          cp "../dist-arm64/$(cd ../dist-arm64 && ls linda-python_*.deb)" linda-python_arm64.deb
+          cp "../dist-arm64/$(cd ../dist-arm64 && ls linda_2*.deb)" linda_arm64.deb
+          sha256sum * > SHA256SUMS
+      - name: Point the tag at this commit
+        run: |
+          gh api --method PATCH "repos/$GH_REPO/git/refs/tags/linda" -f sha="$GITHUB_SHA" -F force=true ||
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/linda -f sha="$GITHUB_SHA"
+      - name: Publish the packages
+        run: |
+          notes="Linda packages, built from $GITHUB_SHA. Each build from main replaces them; the readme's section 'Debian 13: install from the package' says how to install them."
+          if gh release view linda > /dev/null 2>&1; then
+            gh release edit linda --notes "$notes" --latest=false
+            # the versioned packages of an earlier build go away; the fixed names replace them
+            for a in $(gh release view linda --json assets --jq '.assets[].name' | grep -E '^linda(-python)?[-_](2026|[0-9]).*(deb|rpm|zst)$' || true); do
+              gh release delete-asset linda "$a" --yes
+            done
+            gh release upload linda dist/* --clobber
+          else
+            gh release create linda dist/* --title "Linda packages" --notes "$notes" --latest=false
+          fi

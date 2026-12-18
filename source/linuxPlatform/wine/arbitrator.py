@@ -137,7 +137,7 @@ def isWineLinuxPid(pid: int | None) -> bool:
 def _isExeWmClass(classes: tuple[str, ...]) -> bool:
 	for cls in classes:
 		low = cls.lower()
-		if low.endswith(".exe") or low == "wine":
+		if low.endswith(".exe") or low in ("wine", "steam_proton") or low.startswith("steam_app_"):
 			return True
 	return False
 
@@ -323,7 +323,7 @@ def _isSwayWineNode(node: dict[str, Any]) -> bool:
 		return True
 	winProps = node.get("window_properties") or {}
 	cls = str(winProps.get("class") or "")
-	if cls.lower().endswith(".exe"):
+	if _isExeWmClass((cls,)):
 		if isinstance(pid, int) and pid > 0:
 			manager.registerWineLinuxPid(pid)
 		return True

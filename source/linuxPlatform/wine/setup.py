@@ -721,6 +721,83 @@ def _servicesNeedRegUpdate(prefix: Path, arch: str) -> bool:
 	return arch != "win32" and "Services\\\\LindaWineBridge" not in text
 
 
+def _editSystemRegServices(prefix: Path, arch: str, *, remove: bool = False) -> None:
+	"""Atomically upsert or remove Linda's service keys in an offline ``system.reg``."""
+	import time
+
+	systemReg = prefix / "system.reg"
+	raw = systemReg.read_text(encoding="utf-8", errors="replace")
+	newline = "\r\n" if "\r\n" in raw else "\n"
+	lines = raw.splitlines()
+
+	targets = (
+		"[system\\\\controlset001\\\\services\\\\lindancalrpchost]",
+		"[system\\\\controlset001\\\\services\\\\lindawinebridge]",
+	)
+	filtered: list[str] = []
+	skipping = False
+	for line in lines:
+		stripped = line.strip()
+		if stripped.startswith("["):
+			low = stripped.lower()
+			skipping = any(
+				low.startswith(t) and (len(low) == len(t) or low[len(t)] in ("]", " ")) for t in targets
+			)
+		if not skipping:
+			filtered.append(line)
+
+	while filtered and not filtered[-1].strip():
+		filtered.pop()
+
+	if not remove:
+		ts = int(time.time())
+		ncalrpcExe = (
+			"C:\\Program Files\\Linda\\linda_ncalrpc_host32.exe"
+			if arch == "win32"
+			else "C:\\Program Files\\Linda\\linda_ncalrpc_host64.exe"
+		)
+		ncalrpcCmd = f'"{ncalrpcExe}" --service'
+		filtered.extend(
+			[
+				"",
+				f"[System\\\\ControlSet001\\\\Services\\\\LindaNcalrpcHost] {ts}",
+				'"DisplayName"="Linda NVDA Controller Host"',
+				'"ErrorControl"=dword:00000000',
+				f'"ImagePath"="{_regEscape(ncalrpcCmd)}"',
+				'"ObjectName"="LocalSystem"',
+				'"Start"=dword:00000002',
+				'"Type"=dword:00000110',
+			]
+		)
+		if arch != "win32":
+			bridgeCmd = '"C:\\Program Files\\Linda\\linda_wine_bridge64.exe" --service'
+			filtered.extend(
+				[
+					"",
+					f"[System\\\\ControlSet001\\\\Services\\\\LindaWineBridge] {ts}",
+					'"DisplayName"="Linda Wine Accessibility Bridge"',
+					'"ErrorControl"=dword:00000000',
+					f'"ImagePath"="{_regEscape(bridgeCmd)}"',
+					'"ObjectName"="LocalSystem"',
+					'"Start"=dword:00000002',
+					'"Type"=dword:00000110',
+				]
+			)
+
+	outText = newline.join(filtered) + newline
+	tmp = systemReg.parent / f".{systemReg.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
+	try:
+		with open(tmp, "w", encoding="utf-8", newline="") as f:
+			f.write(outText)
+		os.replace(tmp, systemReg)
+	except BaseException:
+		try:
+			tmp.unlink()
+		except OSError:
+			pass
+		raise
+
+
 def _runRegedit(
 	prefix: Path,
 	runner: WineRunner,
@@ -755,12 +832,12 @@ def _runRegedit(
 
 def registerPrefixServices(
 	prefix: Path,
-	runner: WineRunner,
+	runner: WineRunner | None,
 	arch: str,
 	*,
 	hadLiveServer: bool = False,
 ) -> bool:
-	"""Register ``SERVICE_AUTO_START`` Wine services in *prefix* via a single ``regedit /S`` call."""
+	"""Register ``SERVICE_AUTO_START`` Wine services in *prefix* (offline or via ``regedit /S``)."""
 	ncalrpcExe = (
 		"C:\\Program Files\\Linda\\linda_ncalrpc_host32.exe"
 		if arch == "win32"
@@ -770,42 +847,56 @@ def registerPrefixServices(
 	if not _servicesNeedRegUpdate(prefix, arch):
 		return False
 
-	ncalrpcCmd = f'"{ncalrpcExe}" --service'
-	lines = [
-		"REGEDIT4",
-		"",
-		"[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaNcalrpcHost]",
-		'"Type"=dword:00000110',
-		'"Start"=dword:00000002',
-		'"ErrorControl"=dword:00000000',
-		'"ObjectName"="LocalSystem"',
-		'"DisplayName"="Linda NVDA Controller Host"',
-		f'"ImagePath"="{_regEscape(ncalrpcCmd)}"',
-		"",
-	]
-	if arch != "win32":
-		bridgeCmd = '"C:\\Program Files\\Linda\\linda_wine_bridge64.exe" --service'
-		lines.extend(
-			[
-				"[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaWineBridge]",
-				'"Type"=dword:00000110',
-				'"Start"=dword:00000002',
-				'"ErrorControl"=dword:00000000',
-				'"ObjectName"="LocalSystem"',
-				'"DisplayName"="Linda Wine Accessibility Bridge"',
-				f'"ImagePath"="{_regEscape(bridgeCmd)}"',
-				"",
-			]
-		)
+	if not hadLiveServer and (prefix / "system.reg").is_file():
+		_editSystemRegServices(prefix, arch, remove=False)
 	else:
-		lines.extend(
-			[
-				"[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaWineBridge]",
-				"",
-			]
-		)
+		if runner is None:
+			raise RuntimeError(
+				"Wine is currently running in this prefix and no runnable host wine binary was found. "
+				"Close running Wine applications in this prefix and try again."
+			)
+		ncalrpcCmd = f'"{ncalrpcExe}" --service'
+		lines = [
+			"REGEDIT4",
+			"",
+			"[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaNcalrpcHost]",
+			'"Type"=dword:00000110',
+			'"Start"=dword:00000002',
+			'"ErrorControl"=dword:00000000',
+			'"ObjectName"="LocalSystem"',
+			'"DisplayName"="Linda NVDA Controller Host"',
+			f'"ImagePath"="{_regEscape(ncalrpcCmd)}"',
+			"",
+		]
+		if arch != "win32":
+			bridgeCmd = '"C:\\Program Files\\Linda\\linda_wine_bridge64.exe" --service'
+			lines.extend(
+				[
+					"[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaWineBridge]",
+					'"Type"=dword:00000110',
+					'"Start"=dword:00000002',
+					'"ErrorControl"=dword:00000000',
+					'"ObjectName"="LocalSystem"',
+					'"DisplayName"="Linda Wine Accessibility Bridge"',
+					f'"ImagePath"="{_regEscape(bridgeCmd)}"',
+					"",
+				]
+			)
+		else:
+			lines.extend(
+				[
+					"[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaWineBridge]",
+					"",
+				]
+			)
 
-	_runRegedit(prefix, runner, "\n".join(lines), hadLiveServer=hadLiveServer)
+		try:
+			_runRegedit(prefix, runner, "\n".join(lines), hadLiveServer=hadLiveServer)
+		except (FileNotFoundError, subprocess.SubprocessError, OSError) as exc:
+			raise RuntimeError(
+				f"Could not register services while Wine is running in {prefix}: {exc}. "
+				"Close running Wine applications in this prefix and try again."
+			) from exc
 
 	marker = readSetupMarker(prefix) or {}
 	marker["version"] = SERVICES_VERSION
@@ -954,18 +1045,37 @@ def setupPrefix(
 	wineLoader: str | Path | None = None,
 	installShims: bool = True,
 	registerServices: bool = True,
+	configureFlatpak: bool = True,
 ) -> dict[str, object]:
 	"""Perform complete, idempotent single-step setup of a Wine/Proton prefix."""
+	from . import prefixes
+
 	assets = paths.resolveWineAssets()
 	if assets is None:
 		raise FileNotFoundError(
 			"Linda Wine PE binaries were not found. Enable Wine in Meson or set LINDA_WINE_DIR to the Make build."
 		)
 	resolvedPrefix = resolvePrefix(prefix)
-	runner = resolveRunner(resolvedPrefix, wineLoader)
-	hadLiveServer = _prefixHasLiveWineserver(resolvedPrefix)
-	initialized = ensurePrefixInitialized(resolvedPrefix, runner, hadLiveServer=hadLiveServer)
-	arch = detectPrefixArch(resolvedPrefix, runnerBin=runner.wineserver or runner.wine)
+	hadLiveServer = prefixes.isPrefixRunning(resolvedPrefix)
+	hasSystemReg = (resolvedPrefix / "system.reg").is_file()
+
+	runner: WineRunner | None = None
+	if not hasSystemReg or hadLiveServer or wineLoader is not None:
+		try:
+			runner = resolveRunner(resolvedPrefix, wineLoader)
+		except FileNotFoundError:
+			if not hasSystemReg or hadLiveServer:
+				raise
+
+	initialized = False
+	if not hasSystemReg:
+		assert runner is not None
+		initialized = ensurePrefixInitialized(resolvedPrefix, runner, hadLiveServer=hadLiveServer)
+
+	arch = detectPrefixArch(
+		resolvedPrefix,
+		runnerBin=(runner.wineserver or runner.wine) if runner is not None else None,
+	)
 	changedFiles = installPrefixFiles(resolvedPrefix, assets, arch, installShims=installShims)
 	servicesUpdated = False
 	if registerServices:
@@ -978,15 +1088,22 @@ def setupPrefix(
 	if (activeInfo := _hostBridgeInfoPath()) is not None:
 		mirrorBridgeInfoToPrefix(resolvedPrefix, activeInfo)
 
+	flatpakAppId = prefixes.detectFlatpakAppId(resolvedPrefix) if configureFlatpak else None
+	flatpakPermissionsUpdated = False
+	if flatpakAppId:
+		flatpakPermissionsUpdated = prefixes.ensureFlatpakPermissions(flatpakAppId)
+
 	return {
 		"prefix": str(resolvedPrefix),
 		"arch": arch,
-		"wine": runner.wine,
-		"wineserver": runner.wineserver,
-		"isProton": runner.isProton,
+		"wine": runner.wine if runner is not None else None,
+		"wineserver": runner.wineserver if runner is not None else None,
+		"isProton": runner.isProton if runner is not None else False,
 		"initializedPrefix": initialized,
 		"changedFiles": [str(p) for p in changedFiles],
 		"servicesUpdated": servicesUpdated,
+		"flatpakAppId": flatpakAppId,
+		"flatpakPermissionsUpdated": flatpakPermissionsUpdated,
 	}
 
 
@@ -996,26 +1113,35 @@ def unsetupPrefix(
 	wineLoader: str | Path | None = None,
 ) -> dict[str, object]:
 	"""Remove Linda's services, staged binaries, and Linda-owned DLL shims from *prefix*."""
+	from . import prefixes
+
 	resolvedPrefix = resolvePrefix(prefix)
 	marker = readSetupMarker(resolvedPrefix) or {}
 	removedFiles: list[str] = []
 	removedServices = False
 
 	if (resolvedPrefix / "system.reg").is_file():
-		try:
-			hadLiveServer = _prefixHasLiveWineserver(resolvedPrefix)
-			runner = resolveRunner(resolvedPrefix, wineLoader)
-			_runRegedit(
-				resolvedPrefix,
-				runner,
-				"REGEDIT4\n\n"
-				"[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaWineBridge]\n\n"
-				"[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaNcalrpcHost]\n",
-				hadLiveServer=hadLiveServer,
-			)
-			removedServices = True
-		except (FileNotFoundError, subprocess.SubprocessError, OSError):
-			pass
+		hadLiveServer = prefixes.isPrefixRunning(resolvedPrefix)
+		if not hadLiveServer:
+			try:
+				_editSystemRegServices(resolvedPrefix, "win64", remove=True)
+				removedServices = True
+			except OSError:
+				pass
+		else:
+			try:
+				runner = resolveRunner(resolvedPrefix, wineLoader)
+				_runRegedit(
+					resolvedPrefix,
+					runner,
+					"REGEDIT4\n\n"
+					"[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaWineBridge]\n\n"
+					"[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\LindaNcalrpcHost]\n",
+					hadLiveServer=hadLiveServer,
+				)
+				removedServices = True
+			except (FileNotFoundError, subprocess.SubprocessError, OSError):
+				pass
 
 	knownHashes: set[str] = set()
 	if (assets := paths.resolveWineAssets()) is not None:
@@ -1239,6 +1365,7 @@ def cliMain(argv: list[str]) -> NoReturn:
 	parser.add_argument(WINE_LOADER_OPTION, dest="wineLoader", default=None)
 	parser.add_argument("--no-shims", action="store_true")
 	parser.add_argument("--no-services", action="store_true")
+	parser.add_argument("--no-flatpak-permissions", action="store_true")
 	parser.add_argument("--json", action="store_true", dest="jsonOut")
 	parser.add_argument("positionalPrefix", nargs="?", default=None)
 
@@ -1274,6 +1401,7 @@ def cliMain(argv: list[str]) -> NoReturn:
 				wineLoader=args.wineLoader,
 				installShims=not args.no_shims,
 				registerServices=not args.no_services,
+				configureFlatpak=not args.no_flatpak_permissions,
 			)
 	except Exception as e:  # noqa: BLE001
 		if args.jsonOut:
@@ -1288,8 +1416,9 @@ def cliMain(argv: list[str]) -> NoReturn:
 		if getattr(args, "unsetup_wine", False):
 			print(f"Removed Linda Wine setup from {result['prefix']}.", flush=True)
 		else:
+			runnerDesc = result["wine"] or "offline system.reg"
 			print(
-				f"Configured Wine prefix {result['prefix']} ({result['arch']}) using {result['wine']}.",
+				f"Configured Wine prefix {result['prefix']} ({result['arch']}) using {runnerDesc}.",
 				flush=True,
 			)
 	sys.exit(0)

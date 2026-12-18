@@ -2957,8 +2957,9 @@ class GlobalCommands(ScriptableObject):
 		from contentRecog.tesseractOcr import TesseractOcr
 		from linuxPlatform import displayServer
 
-		if displayServer.saysWayland():
-			ui.message(_("OCR is not yet supported on Wayland"))
+		wayland = displayServer.saysWayland()
+		if wayland and displayServer.compositor() != "kde":
+			ui.message(_("Object and window OCR are not supported on this Wayland compositor"))
 			return
 
 		obj = api.getForegroundObject() if foreground else api.getNavigatorObject()
@@ -2979,7 +2980,12 @@ class GlobalCommands(ScriptableObject):
 		)
 		recognizer.autoSayAllOnResult = ocrConfig["autoSayAllOnResult"]
 
-		if foreground:
+		if wayland:
+			if foreground:
+				recogUi.recognizeWaylandForeground(recognizer)
+			else:
+				recogUi.recognizeWaylandNavigator(recognizer)
+		elif foreground:
 			recogUi.recognizeForegroundWindow(recognizer)
 		else:
 			recogUi.recognizeNavigatorObject(recognizer)
@@ -3001,6 +3007,41 @@ class GlobalCommands(ScriptableObject):
 	)
 	def script_recognizeForegroundWindow(self, gesture):
 		self._runTesseractRecognition(foreground=True)
+
+	@script(
+		# Translators: Describes a command to recognize the entire Wayland desktop.
+		description=_("Recognizes the entire Wayland desktop using OCR"),
+		category=SCRCAT_TOOLS,
+		gesture="kb:NVDA+control+shift+r",
+		speakOnDemand=True,
+	)
+	def script_recognizeWaylandDesktop(self, gesture):
+		import languageHandler
+		from contentRecog import recogUi
+		from contentRecog.tesseractOcr import TesseractOcr
+		from linuxPlatform import displayServer
+
+		if not displayServer.saysWayland():
+			# Translators: Reported when a Wayland-only command is used on X11.
+			ui.message(_("This command is only available on Wayland"))
+			return
+
+		obj = api.getFocusObject()
+		if not isinstance(obj, NVDAObject):
+			ui.message(_("No object to recognize"))
+			return
+		if objectBelowLockScreenAndWindowsIsLocked(obj):
+			ui.message(gui.blockAction.Context.WINDOWS_LOCKED.translatedMessage)
+			return
+
+		ocrConfig = config.conf["tesseractOcr"]
+		recognizer = TesseractOcr(
+			language=ocrConfig["language"],
+			foreground=True,
+			interfaceLanguage=languageHandler.getLanguage(),
+		)
+		recognizer.autoSayAllOnResult = ocrConfig["autoSayAllOnResult"]
+		recogUi.recognizeWaylandDesktop(recognizer)
 
 	@staticmethod
 	def _getStatusBarText(setReviewCursor: bool = False) -> str | None:

@@ -586,7 +586,24 @@ It generates NVDA's CLDR symbol dictionaries from the annotations, or, with the 
 Without other options it speaks with the distribution's own eSpeak NG, which has not been tested yet; the flake uses the eSpeak NG that NVDA pins.
 `meson setup` names each module the interpreter lacks, and warns, without stopping, of those Linda can do without, naming what is lost: BRLTTY's Python bindings (`brlapi`), `fast_diff_match_patch`, `fuzzysearch`, `bleak` and `pywayland`.
 MathCAT, the math reader NVDA uses, is built from its crate with Linda's other Rust code, behind a C interface that `source/libmathcat_py.py` loads in place of MathCATForPython's module, so math is read on any Python version; Meson installs its speech and braille rules from the crate.
-Optical character recognition on X11 requires Pillow, Tesseract and at least one Tesseract recognition language. Native Wayland OCR is not yet supported.
+Optical character recognition requires Pillow, Tesseract and at least one Tesseract recognition language.
+
+- NVDA+R recognizes the navigator object.
+- NVDA+Shift+R recognizes the foreground window.
+- NVDA+Control+Shift+R recognizes the entire desktop on Wayland.
+
+On X11, navigator and foreground recognition support text activation and refresh.
+
+On KDE Plasma Wayland, navigator and foreground recognition use KWin's screenshot interface. Navigator recognition requires a visible object within the active window. Text activation for these two modes is not yet supported.
+
+Wayland desktop recognition uses the XDG Desktop Portal ScreenCast interface, PipeWire, GStreamer, the GStreamer PipeWire plugin and PyGObject with Gst and GstVideo introspection bindings. Activating recognized desktop text additionally requires a compatible RemoteDesktop portal with pointer control.
+
+The desktop portal may request permission to capture the screen or control the pointer. Where supported, authorization restore tokens are stored in the user's Linda configuration directory. Activation is refused if the target appearance, monitor configuration or recognition focus changes.
+
+Wayland recognition refresh is not yet supported. Press Escape to leave recognition results and recognize again.
+
+Wayland support has been manually tested on KDE Plasma. Other Wayland compositors may support desktop recognition through compatible portals, but have not yet been verified.
+
 
 With liblouis older than 3.35.0, braille cannot read a table's language and takes the interface language for it; `meson setup` warns of that.
 wxPython must be 4.3.2 or newer, the first whose lists GTK can read, and no distribution ships it yet.

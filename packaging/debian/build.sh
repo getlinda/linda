@@ -91,6 +91,12 @@ log "instalando as dependências de build da documentação (pip)"
 "$PY" -m pip install --break-system-packages --ignore-installed -q \
   lxml l2m4m==1.0.4 markdown-link-attr-modifier mdx-gh-links mdx-truly-sane-lists pymdown-extensions
 
+# Os módulos que o Meson verifica e que faltam no apt das releases antigas
+# (nh3, xkbcommon, url_normalize): pip os instala no interpretador do build,
+# então o recurso não se perde. Onde o apt já os tem, o pip não faz nada.
+log "instalando os módulos Python opcionais (pip)"
+"" -m pip install --break-system-packages --ignore-installed -q   nh3 xkbcommon url-normalize || true
+
 # ---------------------------------------------------------------- linda-python
 log "baixando os fontes do wxPython 4.3.2 e do detect-secrets 1.5.0"
 mkdir -p "$WORK" "$(dirname "$WX_SRC")"

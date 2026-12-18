@@ -11,6 +11,7 @@ import tones
 import winUser
 import queueHandler
 import api
+from linuxPlatform import displayServer as _linuxDisplayServer
 from linuxPlatform import pointer as _linuxPointer
 from linuxPlatform import screenBitmap as _linuxScreenBitmap
 import speech
@@ -42,6 +43,12 @@ scrBmpObj = None
 #: The time (in seconds) at which the last mouse event occurred.
 #: @type: float
 lastMouseEventTime = 0
+#: Milliseconds after a move at which the object under a pointer at rest is asked for again while the one
+#: found may be a guess (NVDAObject.mayBeGuessAtPoint), which is not reported until the last: Chromium
+#: has the right one some 50 ms on, later on a busy page.
+POINT_ASKED_AGAIN_MS = (150, 500)
+#: The timer that asks for the object under the pointer again, stopped by the next move.
+_askAgainTimer = None
 
 SHAPE_REPORT_DELAY = 100
 
@@ -213,15 +220,18 @@ def getTotalWidthAndHeightAndMinimumPosition(displays: list[wx.Rect]) -> tuple[i
 	return (totalWidth, totalHeight, wx.Point(smallestX, smallestY))
 
 
-def executeMouseMoveEvent(x, y):
+def executeMouseMoveEvent(x, y, asked: int = 0):
+	"""The mouse moved to x, y; asked is how many times the object under the pointer, at rest there, was
+	asked for before, a further ask playing no audio coordinates."""
+	global _askAgainTimer
 	desktopObject = api.getDesktopObject()
+	movedTo = (x, y)
 	displays = [wx.Display(i).GetGeometry() for i in range(wx.Display.GetCount())]
 	x, y = getMouseRestrictedToScreens(x, y, displays)
 	screenWidth, screenHeight, minPos = getTotalWidthAndHeightAndMinimumPosition(displays)
 	oldMouseObject = api.getMouseObject()
-	mouseObject = desktopObject.objectFromPoint(x, y)
 
-	if config.conf["mouse"]["audioCoordinatesOnMouseMove"] and not oldMouseObject.sleepMode:
+	if not asked and config.conf["mouse"]["audioCoordinatesOnMouseMove"] and not oldMouseObject.sleepMode:
 		playAudioCoordinates(
 			x,
 			y,
@@ -232,9 +242,32 @@ def executeMouseMoveEvent(x, y):
 			config.conf["mouse"]["audioCoordinates_blurFactor"],
 		)
 
+	# The point an object is told the mouse moved to is in the space it gives its positions in: in a
+	# Wayland session its window's.
+	eventX, eventY = x, y
+	if _linuxDisplayServer.isWayland():
+		try:
+			found = _linuxPointer.objectAtScreenPoint(x, y)
+		# The extension went, or the application under the pointer failed: the mouse object stays.
+		except Exception:  # noqa: BLE001
+			log.debugWarning(f"Finding the object at {x}, {y}", exc_info=True)
+			return
+		if found is None:
+			return
+		mouseObject, eventX, eventY = found
+	else:
+		mouseObject = desktopObject.objectFromPoint(x, y)
 	while mouseObject and mouseObject.beTransparentToMouse:
 		mouseObject = mouseObject.parent
 	if not mouseObject:
+		return
+	if _askAgainTimer is not None:
+		_askAgainTimer.Stop()
+		_askAgainTimer = None
+	if asked < len(POINT_ASKED_AGAIN_MS) and getattr(mouseObject, "mayBeGuessAtPoint", False):
+		# Reported once the toolkit has had the time to put it right.
+		delay = POINT_ASKED_AGAIN_MS[asked] - (POINT_ASKED_AGAIN_MS[asked - 1] if asked else 0)
+		_askAgainTimer = core.callLater(delay, _askAgainAtRest, *movedTo, asked + 1)
 		return
 	if oldMouseObject == mouseObject:
 		mouseObject = oldMouseObject
@@ -242,10 +275,20 @@ def executeMouseMoveEvent(x, y):
 		if not api.setMouseObject(mouseObject):
 			return
 	try:
-		eventHandler.executeEvent("mouseMove", mouseObject, x=x, y=y)
+		eventHandler.executeEvent("mouseMove", mouseObject, x=eventX, y=eventY)
 		oldMouseObject = mouseObject
 	except:  # noqa: E722
 		log.error("api.notifyMouseMoved", exc_info=True)  # noqa: G201
+
+
+def _askAgainAtRest(x, y, asked):
+	"""Find the object under the pointer again when it is still at x, y, as it was when the object found
+	there may have been a guess."""
+	global _askAgainTimer
+	_askAgainTimer = None
+	if mouseMoved or curMousePos != (x, y) or not config.conf["mouse"]["enableMouseTracking"]:
+		return
+	executeMouseMoveEvent(x, y, asked)
 
 
 # Register internal mouse event

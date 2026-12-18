@@ -145,7 +145,7 @@ def _isExeWmClass(classes: tuple[str, ...]) -> bool:
 def _getXDisplay(*, allowXWayland: bool = False) -> Any | None:
 	global _xDisplay
 	if displayServer.kind() != "x11" and not (
-		allowXWayland and displayServer.compositor() == "sway" and os.environ.get("DISPLAY")
+		allowXWayland and displayServer.compositor() == "sway" and displayServer.xDisplayName()
 	):
 		return None
 	with _x11Lock:
@@ -161,7 +161,7 @@ def _getXDisplay(*, allowXWayland: bool = False) -> Any | None:
 
 
 def _repairSwayXWaylandInputFocus(winId: int) -> None:
-	if not winId or not os.environ.get("DISPLAY") or displayServer.compositor() != "sway":
+	if not winId or not displayServer.xDisplayName() or displayServer.compositor() != "sway":
 		return
 	with _x11Lock:
 		d = _getXDisplay(allowXWayland=True)
@@ -910,7 +910,7 @@ def _gamescopeWatchLoop(stopEvent: threading.Event, wakeRead: int) -> None:
 	try:
 		from Xlib import X, display
 
-		d = display.Display(os.environ.get("DISPLAY"))
+		d = display.Display(displayServer.xDisplayName())
 		root = d.screen().root
 		focusedAtom = d.intern_atom("GAMESCOPE_FOCUSED_WINDOW")
 		focusableAtom = d.intern_atom("GAMESCOPE_FOCUSABLE_WINDOWS")
@@ -1019,7 +1019,7 @@ def initialize() -> None:
 	global _initialized
 	with _lock:
 		_initialized = True
-	if displayServer.isGamescope() and os.environ.get("DISPLAY"):
+	if displayServer.isGamescope() and displayServer.xDisplayName():
 		_startGamescopeWatcher()
 
 

@@ -165,6 +165,12 @@ def initConfigPath(configPath: str | None = None) -> None:
 	:param configPath: an optional path which should be used instead (only useful when being called from outside of NVDA)
 	"""
 	if not configPath:
+		from linuxPlatform import session
+
+		# The greeter reads an administrator-owned snapshot. Even creating the
+		# normally mandatory addons directory here would abort secure startup.
+		if session.isGreeter() and not NVDAState.shouldWriteToDisk():
+			return
 		configPath = WritePaths.configDir
 	if not os.path.isdir(configPath):
 		os.makedirs(configPath)
@@ -219,11 +225,21 @@ def _setStartOnLogonScreen(enable: bool) -> None:
 	easeOfAccess.setAutoStart(easeOfAccess.AutoStartContext.ON_LOGON_SCREEN, enable)
 
 
-def setStartOnLogonScreen(enable: bool) -> None:
-	"""Toggle whether NVDA starts on the logon screen automatically."""
+def setStartOnLogonScreen(enable: bool) -> bool:
+	"""Apply a sign-in change and report whether LightDM needs to load a new wrapper."""
+	from linuxPlatform import loginScreen
+
 	if getStartOnLogonScreen() == enable:
-		return
+		return False
 	_setStartOnLogonScreen(enable)
+	return enable and "lightdm" in loginScreen.detectDisplayManagers()
+
+
+def setSystemConfigToCurrentConfig(groups: tuple[str, ...]) -> None:
+	"""Replace the system-wide login screen configuration with safe files from the current config."""
+	from linuxPlatform import loginScreen
+
+	loginScreen.copyCurrentConfigToSystem(groups=groups)
 
 
 def _transformSpec(spec: ConfigObj):

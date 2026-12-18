@@ -234,10 +234,11 @@ fn admit_judging(
             s.id
         )));
     }
-    // The login screen is a session of its own class, whose reading needs a design of its own.
-    if s.class != "user" {
+    // Serve both user sessions and display manager greeter sessions on seat0; lock-screen and
+    // background sessions are not admitted.
+    if s.class != "user" && s.class != "greeter" {
         return Err(not_in_front(format!(
-            "session {} is of class {}, and only user sessions are served",
+            "session {} is of class {}, and only user and greeter sessions are served",
             s.id, s.class
         )));
     }
@@ -1016,12 +1017,12 @@ mod tests {
             ),
             ("remote", Box::new(|f| f.edit(|s| s.remote = true))),
             (
-                "the login screen's",
-                Box::new(|f| f.edit(|s| s.class = "greeter".into())),
-            ),
-            (
                 "a lock screen's",
                 Box::new(|f| f.edit(|s| s.class = "lock-screen".into())),
+            ),
+            (
+                "a background session's",
+                Box::new(|f| f.edit(|s| s.class = "background".into())),
             ),
             ("inactive", Box::new(|f| f.edit(|s| s.active = false))),
             (
@@ -1046,6 +1047,21 @@ mod tests {
             assert_eq!(e.0, Goodbye::NotInFront, "{what}: {}", e.1);
             assert!(!f.asked_polkit, "{what}");
         }
+    }
+
+    #[test]
+    fn greeter_session_in_front_is_admitted() {
+        let mut f = Fake::usual();
+        f.edit(|s| s.class = "greeter".into());
+        assert_eq!(admit_in(&mut f, IN_SESSION), Ok("2".into()));
+        assert!(f.asked_polkit);
+
+        // Another user cannot impersonate the active greeter session.
+        f.asked_polkit = false;
+        f.edit(|s| s.uid = 1001);
+        let e = admit_in(&mut f, IN_SESSION).unwrap_err();
+        assert_eq!(e.0, Goodbye::NotInFront);
+        assert!(!f.asked_polkit);
     }
 
     #[test]

@@ -915,6 +915,8 @@ FOCUS_CANDIDATES = 16
 #: of every tab bar and the current item of every combo box's hidden list.
 _QT_ITEM_ROLES = frozenset({"page tab", "list item", "tree item", "table cell"})
 _QT_MENU_ROLES = frozenset({"menu item", "check menu item", "radio menu item", "menu", "popup menu"})
+#: Levels looked up from a Qt menu item for its popup menu: Telegram has four fillers between them.
+QT_POPUP_MENU_DEPTH = 8
 #: Document roles Chromium and Electron leave marked focused in inactive or empty WebContentsViews.
 _CHROMIUM_DOCUMENT_ROLES = frozenset({"document web", "document frame"})
 
@@ -1614,6 +1616,24 @@ def _focusCandidate(event) -> Node | None:
 	return node
 
 
+def _isCurrentInQtPopupMenu(item: Node) -> bool:
+	"""Whether item, announced as the focus without the focused state, is the one a Qt popup menu opened on.
+
+	Telegram's context menus announce their first item as they open, and it does not get the focused state,
+	which the items the arrows reach do. The menu must still be open, and none of its items focused, or
+	the announcement is stale.
+	"""
+	c = client()
+	menu = c.parent(item)
+	for _ in range(QT_POPUP_MENU_DEPTH):
+		if menu is None:
+			return False
+		if c.role(menu) == "popup menu":
+			return {"active", "showing"} <= c.states(menu) and not c.matchesWithState(menu, "focused", 1)
+		menu = c.parent(menu)
+	return False
+
+
 def _rawFocusCandidate(event) -> Node | None:
 	"""The node a focus event would give the focus to, if it still holds, as its toolkit says."""
 	eventType, source, _detail1, _detail2, anyData = event
@@ -1682,6 +1702,9 @@ def _rawFocusCandidate(event) -> Node | None:
 					states & _JAVA_HIGHLIGHT_STATES
 					or (role == "menu" and ("checked" in states or source.key in _javaSelectedMenus))
 				):
+					return None
+			elif toolkit == "Qt":
+				if not _isCurrentInQtPopupMenu(source):
 					return None
 			elif "selected" not in states or toolkit.lower() != "gtk":
 				return None

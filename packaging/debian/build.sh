@@ -41,7 +41,6 @@ apt-get install -y -qq --no-install-recommends \
   python3-regex python3-requests python3-schedule python3-serial \
   python3-url-normalize python3-xkbcommon python3-xlib python3-gi \
   gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-louis \
-  unicode-cldr-core \
   g++ make libgtk-3-dev libglu1-mesa-dev libgstreamer1.0-dev \
   libgstreamer-plugins-base1.0-dev libsm-dev libxinerama-dev libxtst-dev \
   libxxf86vm-dev libexpat1-dev libgbm-dev libjpeg-dev libnotify-dev \
@@ -198,11 +197,32 @@ log "linda $DEB_VERSION"
 
 log "configurando e compilando o Linda (Meson, Python $("$PY" --version | cut -d' ' -f2))"
 cd "$SRC"
+# CLDR: as anotações dos símbolos vêm do unicode-cldr-core, que só existe no
+# Debian/Ubuntu mais novos. Onde falta, extrai do .deb de uma release que o
+# tem (é só dado em /usr/share/unicode/cldr/common) e aponta o Meson para lá.
+CLDR_ANOTACOES=""
+if [ ! -d /usr/share/unicode/cldr/common/annotations ]; then
+  if apt-get download unicode-cldr-core >/dev/null 2>&1; then
+    :
+  else
+    mkdir -p "$WORK/cldr" && cd "$WORK/cldr"
+    # o nome do pacote difere: Ubuntu "unicode-cldr-core", Debian "unicode-cldr"
+    curl -fsSLO "https://archive.ubuntu.com/ubuntu/pool/universe/u/unicode-cldr-core/unicode-cldr-core_44-0.1_all.deb" \
+      || curl -fsSLO "https://deb.debian.org/debian/pool/main/u/unicode-cldr/unicode-cldr_46-0.1_all.deb"
+    dpkg-deb -x unicode-cldr*.deb "$WORK/cldr"
+    cd "$SRC"
+  fi
+  if [ -d "$WORK/cldr/usr/share/unicode/cldr/common/annotations" ]; then
+    CLDR_ANOTACOES="-Dcldr_annotations=$WORK/cldr/usr/share/unicode/cldr/common"
+  else
+    log "aviso: anotações do CLDR indisponíveis; seguindo sem elas"
+  fi
+fi
 rm -rf build-deb
 meson setup build-deb --prefix=/usr --libdir="lib/$MULTIARCH" \
   -Dpython="$PY" \
   -Dprivate_modules="$PRIVATE" \
-  -Despeak_data="$ESPEAK_DATA"
+  -Despeak_data="$ESPEAK_DATA" $CLDR_ANOTACOES
 meson compile -C build-deb
 
 log "rodando as suítes portable e packaging do Meson"

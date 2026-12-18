@@ -116,6 +116,7 @@ appModules/nvda.py
 appModules/obu.py
 appModules/openwith.py
 appModules/outlook.py
+appModules/pidgin.py
 appModules/plasmashell.py
 appModules/poedit.py
 appModules/powerpnt.py
@@ -315,6 +316,7 @@ linuxPlatform/addonPortability.py
 linuxPlatform/atspi/__init__.py
 linuxPlatform/atspi/accessibleFor.py
 linuxPlatform/atspi/batch.py
+linuxPlatform/atspi/chatLogs.py
 linuxPlatform/atspi/client.py
 linuxPlatform/atspi/handler.py
 linuxPlatform/atspi/liveRegions.py

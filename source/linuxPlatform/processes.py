@@ -29,7 +29,8 @@ def _unwrap(name: str) -> str:
 #: until it is ported and named here. Add-on app modules are not limited, since their authors chose the
 #: program and the platform they serve.
 #: marco's and caja's were written for MATE's programs, not for Windows programs of those names.
-#: chromium's, electron's and discord's serve those programs on Linux only.
+#: chromium's, electron's and discord's serve those programs on Linux only. pidgin's was written for Pidgin
+#: on Linux, which NVDA has no app module for.
 portedAppModules: frozenset[str] = frozenset(
 	{
 		"nvda",
@@ -42,6 +43,7 @@ portedAppModules: frozenset[str] = frozenset(
 		"mate_screensaver_dialog",
 		"wnck_applet",
 		"soffice",
+		"pidgin",
 	},
 )
 #: The app modules for the desktops' own shells, written for Wayland sessions and proven only there: in

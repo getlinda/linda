@@ -37,7 +37,7 @@ apt-get install -y -qq --no-install-recommends \
   libatspi2.0-dev libicu-dev liblouis-dev liblouis-data libespeak-ng-dev \
   libpipewire-0.3-dev clang libclang-dev \
   python3 python3-dev python3-pip \
-  python3-configobj python3-cryptography python3-nh3 python3-pyphen \
+  python3-configobj python3-cryptography python3-pyphen \
   python3-regex python3-requests python3-schedule python3-serial \
   python3-url-normalize python3-xkbcommon python3-xlib python3-gi \
   gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-louis \
@@ -45,9 +45,8 @@ apt-get install -y -qq --no-install-recommends \
   libgstreamer-plugins-base1.0-dev libsm-dev libxinerama-dev libxtst-dev \
   libxxf86vm-dev libexpat1-dev libgbm-dev libjpeg-dev libnotify-dev \
   libpng-dev libtiff-dev libwebp-dev libpcre2-dev libsdl2-dev \
-  libwayland-dev wayland-protocols libwebkit2gtk-4.1-dev xvfb which \
+  libwayland-dev wayland-protocols xvfb which \
   libx11-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxss-dev \
-  libsdl3-dev \
   python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3 \
   m4 autoconf automake libtool liblouis-data python3-brlapi
 

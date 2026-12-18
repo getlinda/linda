@@ -47,10 +47,46 @@ jobs:
             python: py314
             artefato: ubuntu
             os: ubuntu-24.04
+          # as releases LTS que os usuários têm (o Mint 22.x = Ubuntu 24.04)
+          - image: ubuntu:24.04
+            receita: debian
+            python: py312
+            artefato: ubuntu-24.04
+            os: ubuntu-24.04
+          - image: ubuntu:22.04
+            receita: debian
+            python: py310
+            artefato: ubuntu-22.04
+            os: ubuntu-24.04
+          - image: ubuntu:20.04
+            receita: debian
+            python: py38
+            artefato: ubuntu-20.04
+            os: ubuntu-24.04
+          - image: debian:12
+            receita: debian
+            python: py311
+            artefato: debian-12
+            os: ubuntu-24.04
+          - image: debian:11
+            receita: debian
+            python: py39
+            artefato: debian-11
+            os: ubuntu-24.04
           - image: fedora:43
             receita: rpm
             python: py314
             artefato: rpm
+            os: ubuntu-24.04
+          - image: fedora:42
+            receita: rpm
+            python: py313
+            artefato: rpm-42
+            os: ubuntu-24.04
+          - image: fedora:41
+            receita: rpm
+            python: py312
+            artefato: rpm-41
             os: ubuntu-24.04
           - image: archlinux:base-devel
             receita: arch

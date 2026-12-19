@@ -191,6 +191,12 @@ jobs:
             install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
             remove: apt-get purge --yes linda linda-python
             os: ubuntu-24.04
+          - image: ubuntu:24.04
+            artifact: packages-ubuntu-24.04
+            private: /usr/lib/x86_64-linux-gnu/linda/python
+            install: apt-get update && apt-get install --yes ca-certificates ./linda-python_*.deb ./linda_2*.deb
+            remove: apt-get purge --yes linda linda-python
+            os: ubuntu-24.04
           - image: ubuntu:26.04
             artifact: packages-ubuntu
             private: /usr/lib/x86_64-linux-gnu/linda/python
@@ -241,6 +247,7 @@ jobs:
           test -s /usr/share/doc/linda/en/userGuide.html
           test -f /usr/share/applications/linda.desktop
           test -f /usr/share/metainfo/io.github.mudb0y.linda.metainfo.xml
+          /usr/bin/linda --help >/dev/null
           python3 -I -B /usr/share/linda/linda.py --help >/dev/null
           PYTHONPATH="$PRIVATE" python3 -B -c \
             "import wx, detect_secrets; assert wx.VERSION[:3] >= (4, 3, 2)"

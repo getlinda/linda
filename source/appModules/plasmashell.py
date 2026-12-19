@@ -7,13 +7,27 @@ what has it, and the launcher is heard from its search field and the item that h
 """
 
 import appModuleHandler
+from NVDAObjects.AtSpi import DesktopNotification
 
 from .kwin_wayland import UnnamedTopLevel, isUnnamedTopLevel
 
 
+class PlasmaNotification(DesktopNotification):
+	"""A Plasma notification with its content exposed as name and description."""
+
+	def _get_notificationText(self) -> str:
+		return " ".join(
+			part.strip()
+			for part in (self.name, self.description)
+			if part and part.strip()
+		)
+
+
 class AppModule(appModuleHandler.AppModule):
 	def chooseNVDAObjectOverlayClasses(self, obj, clsList):
-		if isUnnamedTopLevel(obj):
+		if getattr(obj, "atspiRole", None) == "notification":
+			clsList.insert(0, PlasmaNotification)
+		elif isUnnamedTopLevel(obj):
 			clsList.insert(0, UnnamedTopLevel)
 
 	def event_gainFocus(self, obj, nextHandler):

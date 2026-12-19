@@ -265,16 +265,7 @@ else
   meson_cmd() { meson "$@"; }
 fi
 rm -rf build-deb
-# o gi (PyGObject) do apt é do Python da distro: o Meson o procura no
-# interpretador do build, então o dist-packages entra no PYTHONPATH
-DIST_PKGS="$("$PY" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" 2>/dev/null || true)"
-for d in /usr/lib/python3/dist-packages /usr/lib/python3.*/dist-packages; do
-  # no FIM do PYTHONPATH: o Meson/setuptools do pip (site-packages) tem que
-  # ganhar do Meson do apt que mora no dist-packages
-  [ -d "$d/gi" ] && export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$d"
-done
-export PYTHONPATH
-
+# Meson setup: o do pip no interpretador do build; o do sistema só se ele responde
 meson_cmd setup build-deb --prefix=/usr --libdir="lib/$MULTIARCH" \
   -Dpython="$PY" \
   -Dprivate_modules="$PRIVATE" \

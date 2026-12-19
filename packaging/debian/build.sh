@@ -48,7 +48,7 @@ apt-get install -y -qq --no-install-recommends \
   libwayland-dev wayland-protocols xvfb libxkbcommon-dev libxkbcommon-x11-dev \
   libx11-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxss-dev \
   python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3 \
-  libgirepository1.0-dev \
+  libgirepository1.0-dev patchelf \
   $(apt-cache show libgirepository-2.0-dev >/dev/null 2>&1 && echo libgirepository-2.0-dev) \
   m4 autoconf automake libtool liblouis-data python3-brlapi
 
@@ -210,7 +210,7 @@ if [ -n "${PY313:-}" ]; then
   cp -a "$PY313/." "$STAGE_PY$PRIVATE/runtime/"
   # garante que o rpath relativo funcione após o patchelf/dpkg
   patchelf --set-rpath '$ORIGIN/../lib' "$STAGE_PY$PRIVATE/runtime/bin/python3" 2>/dev/null || true
-  PY_DEPS="$(lib_depends "$STAGE_PY")"
+  PY_DEPS="$(lib_depends "$STAGE_PY"), libgirepository-2.0-0, gir1.2-glib-2.0, gir1.2-atspi-2.0, gir1.2-gtk-3.0"
   LAUNCH_PY="$PRIVATE/runtime/bin/python3"
 else
   PY_DEPS="python3 (>= 3.13), python3-numpy, python3-pil, python3-six"

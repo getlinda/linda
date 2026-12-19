@@ -22,7 +22,7 @@ MODULOS=(
   # piso garante que o pip traga um que o projeto aceita
   setuptools packaging "meson>=1.5"
   configobj cryptography detect-secrets pyphen regex requests schedule
-  pyserial url-normalize xkbcommon xlib numpy pillow pyyaml six cffi nh3
+  pyserial url-normalize xkbcommon python-xlib numpy pillow pyyaml six cffi nh3
   markdown cython
   lxml l2m4m==1.0.4 markdown-link-attr-modifier mdx-gh-links mdx-truly-sane-lists
   pymdown-extensions

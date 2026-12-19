@@ -58,20 +58,10 @@ jobs:
             python: py310
             artefato: ubuntu-22.04
             os: ubuntu-24.04
-          - image: ubuntu:20.04
-            receita: debian
-            python: py38
-            artefato: ubuntu-20.04
-            os: ubuntu-24.04
           - image: debian:12
             receita: debian
             python: py311
             artefato: debian-12
-            os: ubuntu-24.04
-          - image: debian:11
-            receita: debian
-            python: py39
-            artefato: debian-11
             os: ubuntu-24.04
           - image: fedora:43
             receita: rpm

@@ -205,20 +205,22 @@ PY_LIBS="$(lib_depends "$STAGE_PY")"
 # Quando o build compila o Python (release sem 3.13), ele vai DENTRO do pacote,
 # com todos os módulos que o pip instalou: as dependências python3-* do apt
 # (que não existem em releases antigas) não são necessárias.
+# Dependências como array: nada de vírgula órfã quando lib_depends está vazio.
+DEPS_ARRAY=()
 if [ -n "${PY313:-}" ]; then
   mkdir -p "$STAGE_PY$PRIVATE/runtime"
   cp -a "$PY313/." "$STAGE_PY$PRIVATE/runtime/"
   # garante que o rpath relativo funcione após o patchelf/dpkg
   patchelf --set-rpath '$ORIGIN/../lib' "$STAGE_PY$PRIVATE/runtime/bin/python3" 2>/dev/null || true
-  PY_DEPS="$(lib_depends "$STAGE_PY"), libgirepository-2.0-0, gir1.2-glib-2.0, gir1.2-atspi-2.0, gir1.2-gtk-3.0"
+  [ -n "$PY_LIBS" ] && DEPS_ARRAY+=("$PY_LIBS")
+  DEPS_ARRAY+=(libgirepository-2.0-0 gir1.2-glib-2.0 gir1.2-atspi-2.0 gir1.2-gtk-3.0)
   LAUNCH_PY="$PRIVATE/runtime/bin/python3"
 else
-  PY_DEPS="python3 (>= 3.13), python3-numpy, python3-pil, python3-six"
+  DEPS_ARRAY+=("python3 (>= 3.13)" python3-numpy python3-pil python3-six)
+  [ -n "$PY_LIBS" ] && DEPS_ARRAY+=("$PY_LIBS")
   LAUNCH_PY="$PY"
 fi
-if [ -n "${PY313:-}" ]; then
-  PY_DEPS="$(lib_depends "$STAGE_PY"), libgirepository-2.0-0, gir1.2-glib-2.0, gir1.2-atspi-2.0, gir1.2-gtk-3.0"
-fi
+PY_DEPS="$(printf '%s\n' "${DEPS_ARRAY[@]}" | paste -sd, -)"
 mk_control "$STAGE_PY" linda-python 4.3.2-1 "$PY_DEPS" "" \
   "Private Python modules for the Linda screen reader (wxPython 4.3.2, detect-secrets)"
 dpkg-deb --root-owner-group --build "$STAGE_PY" \

@@ -233,16 +233,16 @@ cd "$SRC"
 # tem (é só dado em /usr/share/unicode/cldr/common) e aponta o Meson para lá.
 CLDR_ANOTACOES=""
 if [ ! -d /usr/share/unicode/cldr/common/annotations ]; then
-  if apt-get download unicode-cldr-core >/dev/null 2>&1; then
-    :
-  else
-    mkdir -p "$WORK/cldr" && cd "$WORK/cldr"
-    # o nome do pacote difere: Ubuntu "unicode-cldr-core", Debian "unicode-cldr"
+  mkdir -p "$WORK/cldr" && cd "$WORK/cldr"
+  # o nome do pacote difere: Ubuntu "unicode-cldr-core", Debian "unicode-cldr"
+  if ! apt-get download unicode-cldr-core >/dev/null 2>&1; then
     curl -fsSLO "https://archive.ubuntu.com/ubuntu/pool/universe/u/unicode-cldr-core/unicode-cldr-core_44-0.1_all.deb" \
       || curl -fsSLO "https://deb.debian.org/debian/pool/main/u/unicode-cldr/unicode-cldr_46-0.1_all.deb"
-    dpkg-deb -x unicode-cldr*.deb "$WORK/cldr"
-    cd "$SRC"
   fi
+  # apt-get download deixa o .deb aqui, mas nada o extrai: é só dado em
+  # /usr/share/unicode/cldr/common, então desempacota no $WORK/cldr
+  dpkg-deb -x unicode-cldr*.deb "$WORK/cldr" 2>/dev/null || true
+  cd "$SRC"
   if [ -d "$WORK/cldr/usr/share/unicode/cldr/common/annotations" ]; then
     CLDR_ANOTACOES="-Dcldr_annotations=$WORK/cldr/usr/share/unicode/cldr/common"
   else
@@ -269,7 +269,9 @@ rm -rf build-deb
 # interpretador do build, então o dist-packages entra no PYTHONPATH
 DIST_PKGS="$("$PY" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" 2>/dev/null || true)"
 for d in /usr/lib/python3/dist-packages /usr/lib/python3.*/dist-packages; do
-  [ -d "$d/gi" ] && export PYTHONPATH="$d${PYTHONPATH:+:$PYTHONPATH}"
+  # no FIM do PYTHONPATH: o Meson/setuptools do pip (site-packages) tem que
+  # ganhar do Meson do apt que mora no dist-packages
+  [ -d "$d/gi" ] && export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$d"
 done
 export PYTHONPATH
 

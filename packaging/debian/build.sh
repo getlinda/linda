@@ -95,7 +95,7 @@ log "instalando as dependências de build da documentação (pip)"
 # (nh3, xkbcommon, url_normalize): pip os instala no interpretador do build,
 # então o recurso não se perde. Onde o apt já os tem, o pip não faz nada.
 log "instalando os módulos Python opcionais (pip)"
-"$PY" -m pip install --break-system-packages --ignore-installed -q   setuptools nh3 xkbcommon url-normalize || true
+"$PY" -m pip install --break-system-packages --ignore-installed -q   setuptools packaging nh3 xkbcommon url-normalize || true
 
 # ---------------------------------------------------------------- linda-python
 log "baixando os fontes do wxPython 4.3.2 e do detect-secrets 1.5.0"

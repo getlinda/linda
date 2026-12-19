@@ -55,6 +55,32 @@ if [ ! -x "$PY" ]; then
   exit 1
 fi
 
+# O Linda exige Python 3.13+ e algumas releases (Ubuntu 24.04, 22.04, 20.04)
+# só têm 3.12 ou menos. Aí o próprio build compila o 3.13 (do python.org).
+if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 13) else 1)'; then
+  log "o Python do sistema é antigo ($("$PY" --version 2>&1)); compilando o Python 3.13"
+  PY313="$WORK/python313"
+  if [ ! -x "$PY313/bin/python3" ]; then
+    apt-get install -y -qq --no-install-recommends \
+      build-essential zlib1g-dev libssl-dev libbz2-dev libreadline-dev \
+      libsqlite3-dev libffi-dev liblzma-dev tk-dev uuid-dev wget >/dev/null
+    (mkdir -p "$WORK/py313-src" && cd "$WORK/py313-src" \
+      && curl -fsSLO https://www.python.org/ftp/python/3.13.9/Python-3.13.9.tgz \
+      && tar xzf Python-3.13.9.tgz \
+      && cd Python-3.13.9 \
+      && ./configure --prefix="$PY313" --enable-shared --with-ensurepip=install \
+           LDFLAGS="-Wl,-rpath,$PY313/lib" >/dev/null \
+      && make -j"$(nproc)" >/dev/null 2>&1 \
+      && make install >/dev/null)
+  fi
+  if [ ! -x "$PY313/bin/python3" ]; then
+    echo "build.sh: error: não consegui compilar o Python 3.13" >&2
+    exit 1
+  fi
+  PY="$PY313/bin/python3"
+  log "usando o Python compilado: $("$PY" --version 2>&1)"
+fi
+
 ARCH="$(dpkg --print-architecture)"
 MULTIARCH="$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
 PRIVATE="/usr/lib/$MULTIARCH/linda/python"

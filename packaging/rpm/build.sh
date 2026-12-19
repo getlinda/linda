@@ -56,6 +56,8 @@ cargo fetch --locked --manifest-path "$SRC/engine/Cargo.toml"
 
 # The user guide's builder needs lxml and the Markdown extensions, build-time only.
 log "instalando as dependências de build da documentação (pip)"
+# setuptools antigo (Fedora 41/42) rejeita project.license duplo no setup-wxsvg
+"$PY" -m pip install --break-system-packages --ignore-installed -q "setuptools>=77" packaging
 "$PY" -m pip install --break-system-packages --ignore-installed -q \
   l2m4m==1.0.4 markdown-link-attr-modifier mdx-gh-links mdx-truly-sane-lists \
   pymdown-extensions

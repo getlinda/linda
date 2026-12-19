@@ -42,5 +42,12 @@ for m in "${MODULOS[@]}"; do
 done
 # O PyGObject (gi) compila e pode falhar: tenta sozinho para não
 # derrubar os outros módulos (o apt traz o do sistema).
-"$PY" -m pip install --break-system-packages --ignore-installed -q "pygobject>=3.50" >/dev/null 2>&1 || echo "== aviso: PyGObject nao instalou"
+# O PyGObject mais novo exige girepository-2.0, que não existe nas releases
+# antigas (Ubuntu 22.04, Debian 11/12): nelas fica na 3.50, que usa a 1.0.
+if pkg-config --exists girepository-2.0; then
+  GI_PKG="pygobject>=3.52"
+else
+  GI_PKG="pygobject>=3.50,<3.52"
+fi
+"$PY" -m pip install --break-system-packages --ignore-installed -q "$GI_PKG" >/dev/null 2>&1 || echo "== aviso: PyGObject nao instalou"
 echo "== módulos Python instalados"

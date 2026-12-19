@@ -249,15 +249,17 @@ if [ ! -d /usr/share/unicode/cldr/common/annotations ]; then
     log "aviso: anotações do CLDR indisponíveis; seguindo sem elas"
   fi
 fi
+# o Meson que o projeto exige (>=1.4) veio do pip, no diretorio do Python do build
+MESON="$("$PY" -m mesonbuild.mesonmain --version >/dev/null 2>&1 && echo "$PY -m mesonbuild.mesonmain" || echo meson)"
 rm -rf build-deb
-meson setup build-deb --prefix=/usr --libdir="lib/$MULTIARCH" \
+"$MESON" setup build-deb --prefix=/usr --libdir="lib/$MULTIARCH" \
   -Dpython="$PY" \
   -Dprivate_modules="$PRIVATE" \
   -Despeak_data="$ESPEAK_DATA" $CLDR_ANOTACOES
-meson compile -C build-deb
+"$MESON" compile -C build-deb
 
 log "rodando as suítes portable e packaging do Meson"
-meson test -C build-deb --print-errorlogs --suite portable --suite packaging
+"$MESON" test -C build-deb --print-errorlogs --suite portable --suite packaging
 
 STAGE="$WORK/linda-root"
 rm -rf "$STAGE"

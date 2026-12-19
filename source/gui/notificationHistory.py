@@ -154,6 +154,11 @@ def show():
 	if _dialogOpen:
 		return
 
+	if not notificationHistory.getNotifications():
+		import ui
+		ui.message(_("No notifications"))
+		return
+
 	_dialogOpen = True
 	dialog = None
 

@@ -156,8 +156,9 @@ fn main() -> Result<(), pw::Error> {
             }
             unsafe {
                 let d = &*(*(*b).buffer).datas;
-                // The graph time of the cycle that produced this data, or this cycle's.
-                let base = if (*b).time > 0 { (*b).time as i64 } else { now };
+                // pw_buffer.time only exists since PipeWire 1.0.5; the stream's
+                // clock is available everywhere and is what the recorder needs.
+                let base = now;
                 if !d.data.is_null() {
                     let size = (*d.chunk).size as usize;
                     let samples = std::slice::from_raw_parts(d.data as *const f32, size / 4);

@@ -250,6 +250,8 @@ if [ ! -d /usr/share/unicode/cldr/common/annotations ]; then
   fi
 fi
 # o Meson que o projeto exige (>=1.4) veio do pip, no diretorio do Python do build
+# o Meson/setuptools tem que existir no interpretador que o build usa
+"$PY" -m pip install --break-system-packages --ignore-installed -q \n  setuptools packaging meson >/dev/null 2>&1 || true
 MESON="$("$PY" -m mesonbuild.mesonmain --version >/dev/null 2>&1 && echo "$PY -m mesonbuild.mesonmain" || echo meson)"
 rm -rf build-deb
 "$MESON" setup build-deb --prefix=/usr --libdir="lib/$MULTIARCH" \

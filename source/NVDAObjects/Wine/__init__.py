@@ -9,8 +9,10 @@ import aria
 import config
 import controlTypes
 import speech
+import ui
 from linuxPlatform.wine import arbitrator, manager
 from locationHelper import RectLTWH
+from speech import sayAll
 
 from NVDAObjects import NVDAObject, NVDAObjectTextInfo
 
@@ -403,6 +405,43 @@ class WineObject(NVDAObject):
 				else speech.priorities.Spri.NORMAL
 			)
 			speech.speakText(text, priority=priority)
+
+	#: UIA NotificationProcessing instructions (uiautomationcore.h).
+	_NOTIFICATION_PROCESSING_IMPORTANT_MOST_RECENT = 1
+	_NOTIFICATION_PROCESSING_MOST_RECENT = 3
+	_NOTIFICATION_PROCESSING_CURRENT_THEN_MOST_RECENT = 4
+
+	def event_UIA_notification(
+		self,
+		notificationKind: int | None = None,
+		notificationProcessing: int | None = _NOTIFICATION_PROCESSING_CURRENT_THEN_MOST_RECENT,
+		displayString: str | None = None,
+		activityId: str | None = None,
+	) -> None:
+		"""Announces a UIA notification raised by a bridged Wine application.
+
+		Mirrors the base ``NVDAObjects.UIA.UIAObject.event_UIA_notification``
+		behaviour: the display string is announced rather than the object name,
+		and the notification processing instruction controls interruption.
+		Subclasses may override this event to react to the processing instructions.
+		"""
+		# Do not announce notifications from background applications.
+		if self.appModule != api.getFocusObject().appModule:
+			return
+		if displayString:
+			speechPriority = None
+			if notificationProcessing in (
+				self._NOTIFICATION_PROCESSING_IMPORTANT_MOST_RECENT,
+				self._NOTIFICATION_PROCESSING_MOST_RECENT,
+			):
+				# These notifications supersede earlier notifications.
+				# Note that no distinction is made between important and non-important.
+				if sayAll.SayAllHandler.isRunning():
+					# Speak the notification message as soon as possible while say all is in progress.
+					speechPriority = speech.priorities.Spri.NOW
+				else:
+					speech.cancelSpeech()
+			ui.message(displayString, speechPriority=speechPriority)
 
 	def _get_TextInfo(self):
 		snap = self._ensureSnapshot()

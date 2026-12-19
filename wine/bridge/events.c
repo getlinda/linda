@@ -990,17 +990,6 @@ void events_handle_hook_uia(const linda_hook_uia_msg_t *msg) {
 			browse_bridge_on_uia_event(hwnd, msg->uia_event_id, msg->prop_id, NULL);
 			bridge_snapshot_t snap;
 			bool got = resolve_hook_uia_target(hwnd, msg, &snap);
-			if (!got && msg->uia_event_id == 20024 && msg->has_num && msg->str_val[0] && msg->win_pid) {
-				/* UiaRaiseNotificationEvent can have text but no window or usable provider.
-				 * Give each notification its own ID so queued events cannot replace one another. */
-				bridge_snapshot_init(&snap, hwnd, NULL);
-				char seq[20];
-				bridge_fmt_hex64(seq, sizeof(seq), snap.snapshot_gen);
-				snprintf(snap.id, sizeof(snap.id), "notification:%s", seq);
-				snprintf(snap.api, sizeof(snap.api), "%s", "uia");
-				set_hook_source(&snap, msg->win_pid, msg->thread_id);
-				got = true;
-			}
 			if (got) {
 				if (msg->name[0] && !snap.has_name) {
 					wcsncpy(snap.name, msg->name, BRIDGE_NAME_MAX - 1);
@@ -1009,14 +998,7 @@ void events_handle_hook_uia(const linda_hook_uia_msg_t *msg) {
 					snap.has_name = true;
 				}
 				if (msg->uia_event_id == 20024) {
-					if (msg->has_num) {
-						if (msg->prop_id == 0 /* ImportantAll */ ||
-							msg->prop_id == 1 /* ImportantMostRecent */) {
-							snprintf(snap.live_politeness, sizeof(snap.live_politeness), "%s", "assertive");
-						} else if (!snap.live_politeness[0]) {
-							snprintf(snap.live_politeness, sizeof(snap.live_politeness), "%s", "polite");
-						}
-					} else if (!snap.live_politeness[0]) {
+					if (!snap.live_politeness[0]) {
 						snprintf(snap.live_politeness, sizeof(snap.live_politeness), "%s", "polite");
 					}
 					if (msg->str_val[0]) {
@@ -1071,6 +1053,42 @@ void events_handle_hook_uia(const linda_hook_uia_msg_t *msg) {
 			emit_snapshot_event("a11y.event", kind, &snap);
 		} else {
 			emit_simple_event(kind, hwnd, msg->win_pid, NULL);
+		}
+		return;
+	}
+	if (msg->event_kind == LINDA_UIA_EV_NOTIFICATION) {
+		bridge_snapshot_t snap;
+		bool got = resolve_hook_uia_target(hwnd, msg, &snap);
+		if (!got && msg->win_pid) {
+			/* UiaRaiseNotificationEvent can have text but no window or usable provider.
+			 * Give each notification its own ID so queued events cannot replace one another. */
+			bridge_snapshot_init(&snap, hwnd, NULL);
+			char seq[20];
+			bridge_fmt_hex64(seq, sizeof(seq), snap.snapshot_gen);
+			snprintf(snap.id, sizeof(snap.id), "notification:%s", seq);
+			snprintf(snap.api, sizeof(snap.api), "%s", "uia");
+			set_hook_source(&snap, msg->win_pid, msg->thread_id);
+			got = true;
+		}
+		if (got) {
+			if (msg->name[0] && !snap.has_name) {
+				wcsncpy(snap.name, msg->name, BRIDGE_NAME_MAX - 1);
+				snap.name[BRIDGE_NAME_MAX - 1] = L'\0';
+				if (snap.is_password) bridge_mask_wstr(snap.name);
+				snap.has_name = true;
+			}
+			if (msg->str_val[0]) {
+				wcsncpy(snap.live_text, msg->str_val, BRIDGE_VALUE_MAX - 1);
+				snap.live_text[BRIDGE_VALUE_MAX - 1] = L'\0';
+				if (snap.is_password) bridge_mask_wstr(snap.live_text);
+				snap.has_live_text = true;
+			}
+			snap.has_notification = true;
+			snap.notification_kind = msg->notif_kind;
+			snap.notification_processing = msg->notif_processing;
+			emit_snapshot_event("a11y.event", "notification", &snap);
+		} else {
+			emit_simple_event("notification", hwnd, msg->win_pid, NULL);
 		}
 		return;
 	}

@@ -45,7 +45,7 @@ apt-get install -y -qq --no-install-recommends \
   libgstreamer-plugins-base1.0-dev libsm-dev libxinerama-dev libxtst-dev \
   libxxf86vm-dev libexpat1-dev libgbm-dev libjpeg-dev libnotify-dev \
   libpng-dev libtiff-dev libwebp-dev libpcre2-dev libsdl2-dev \
-  libwayland-dev wayland-protocols xvfb \
+  libwayland-dev wayland-protocols xvfb libxkbcommon-dev libxkbcommon-x11-dev \
   libx11-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxss-dev \
   python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3 \
   libgirepository1.0-dev \

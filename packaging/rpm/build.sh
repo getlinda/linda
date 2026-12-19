@@ -37,7 +37,7 @@ dnf install -y -q \
   liblouis liblouis-devel python3-louis espeak-ng-devel pipewire-devel \
   libicu-devel cldr-emoji-annotation rust cargo \
   gtk3-devel webkit2gtk4.1-devel gstreamer1-devel gstreamer1-plugins-base-devel \
-  sdl2-compat-devel mesa-libGLU-devel mesa-libGL-devel libXinerama-devel \
+  $(dnf -q list --available SDL2-devel >/dev/null 2>&1 && echo SDL2-devel || echo sdl2-compat-devel) mesa-libGLU-devel mesa-libGL-devel libXinerama-devel \
   libXtst-devel libXxf86vm-devel libSM-devel libnotify-devel libjpeg-turbo-devel \
   libpng-devel libtiff-devel libwebp-devel pcre2-devel expat-devel \
   mesa-libgbm-devel wayland-devel wayland-protocols-devel libsecret-devel \

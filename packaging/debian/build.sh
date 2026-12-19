@@ -71,7 +71,7 @@ if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 13) else 1)'; t
       && tar xzf Python-3.13.9.tgz \
       && cd Python-3.13.9 \
       && ./configure --prefix="$PY313" --enable-shared --with-ensurepip=install \
-           LDFLAGS="-Wl,-rpath,$PY313/lib" >/dev/null \
+           LDFLAGS='-Wl,-rpath,$ORIGIN/../lib' >/dev/null \
       && make -j"$(nproc)" >/dev/null 2>&1 \
       && make install >/dev/null)
   fi
@@ -202,8 +202,22 @@ mk_control() {
 }
 
 PY_LIBS="$(lib_depends "$STAGE_PY")"
-PY_DEPS="python3 (>= 3.13), python3-numpy, python3-pil, python3-six"
-[ -n "$PY_LIBS" ] && PY_DEPS="$PY_DEPS, $PY_LIBS"
+# Quando o build compila o Python (release sem 3.13), ele vai DENTRO do pacote,
+# com todos os módulos que o pip instalou: as dependências python3-* do apt
+# (que não existem em releases antigas) não são necessárias.
+if [ -n "${PY313:-}" ]; then
+  mkdir -p "$STAGE_PY$PRIVATE/runtime"
+  cp -a "$PY313/." "$STAGE_PY$PRIVATE/runtime/"
+  # garante que o rpath relativo funcione após o patchelf/dpkg
+  patchelf --set-rpath '$ORIGIN/../lib' "$STAGE_PY$PRIVATE/runtime/bin/python3" 2>/dev/null || true
+  PY_DEPS="$(lib_depends "$STAGE_PY")"
+  LAUNCH_PY="$PRIVATE/runtime/bin/python3"
+else
+  PY_DEPS="python3 (>= 3.13), python3-numpy, python3-pil, python3-six"
+  LAUNCH_PY="$PY"
+fi
+[ -n "$PY_LIBS" ] && [ -z "${PY313:-}" ] && PY_DEPS="$PY_DEPS, $PY_LIBS"
+[ -n "$PY_LIBS" ] && [ -n "${PY313:-}" ] && PY_DEPS="$PY_LIBS"
 mk_control "$STAGE_PY" linda-python 4.3.2-1 "$PY_DEPS" "" \
   "Private Python modules for the Linda screen reader (wxPython 4.3.2, detect-secrets)"
 dpkg-deb --root-owner-group --build "$STAGE_PY" \
@@ -269,7 +283,7 @@ fi
 rm -rf build-deb
 # Meson setup: o do pip no interpretador do build; o do sistema só se ele responde
 meson_cmd setup build-deb --prefix=/usr --libdir="lib/$MULTIARCH" \
-  -Dpython="$PY" \
+  -Dpython="${LAUNCH_PY:-$PY}" \
   -Dprivate_modules="$PRIVATE" \
   -Despeak_data="$ESPEAK_DATA" $CLDR_ANOTACOES
 meson_cmd compile -C build-deb
@@ -286,7 +300,13 @@ find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
-L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-cffi, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu$(pkg-config --modversion icu-uc | cut -d. -f1), libatspi2.0-0t64"
+if [ -n "${PY313:-}" ]; then
+  # Python e todos os módulos são privados: só as bibliotecas de sistema e
+  # linda-python nas dependências (as python3-* do apt não existem na release).
+  L_DEPS="linda-python (>= 4.3.2), liblouis-data, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu$(pkg-config --modversion icu-uc | cut -d. -f1), libatspi2.0-0t64"
+else
+  L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-cffi, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu$(pkg-config --modversion icu-uc | cut -d. -f1), libatspi2.0-0t64"
+fi
 [ -n "$L_LIBS" ] && L_DEPS="$L_DEPS, $L_LIBS"
 mk_control "$STAGE" linda "$DEB_VERSION" "$L_DEPS" "linda-keyd, python3-brlapi, python3-pywayland" \
   "Linux screen reader based on NVDA. Linda reads the Linux desktop with speech and braille."

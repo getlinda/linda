@@ -463,6 +463,14 @@ print("ok" if hasattr(louis, "getTableInfo") and hasattr(louis.liblouis, "lou_fr
 
   if fs.is_file(src / 'tests/linux/test_installPlan.py')
     meson_cli = find_program('meson', required: false)
+    # O `meson` do PATH pode não ser o Meson (um wrapper/console script apontando
+    # para outro interpretador): só vale o que responde uma versão do Meson.
+    if meson_cli.found()
+      cli_version = run_command(meson_cli, '--version', check: false, env: probe_env)
+      if cli_version.returncode() != 0 or not cli_version.stdout().strip().matches('^[0-9]+\\.[0-9]+')
+        meson_cli = disabler()
+      endif
+    endif
     if meson_cli.found()
       test('staged installation', python,
         args: ['-I', '-B', files('tests/linux/test_installPlan.py'), meson_cli.full_path(), meson.current_build_dir()],

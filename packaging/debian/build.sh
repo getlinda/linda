@@ -48,7 +48,8 @@ apt-get install -y -qq --no-install-recommends \
   libwayland-dev wayland-protocols xvfb \
   libx11-dev libcairo2-dev libgdk-pixbuf-2.0-dev libxss-dev \
   python3-numpy python3-pil python3-yaml python3-setuptools python3-six cython3 \
-  libgirepository-2.0-dev libgirepository1.0-dev \
+  libgirepository1.0-dev \
+  $(apt-cache show libgirepository-2.0-dev >/dev/null 2>&1 && echo libgirepository-2.0-dev) \
   m4 autoconf automake libtool liblouis-data python3-brlapi
 
 if [ ! -x "$PY" ]; then

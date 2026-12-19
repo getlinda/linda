@@ -35,6 +35,12 @@ use pwsink_core::format::Format;
 use pwsink_core::stream::{NS, Stream};
 use spa::sys as spas;
 
+// PW_TYPE_INTERFACE_Node is a concatenation of macros in the C headers; bindgen
+// only exposes it as a generated constant on newer PipeWire releases (older
+// ones, like Ubuntu 24.04's, name it PW_TYPE_INTERFACE_ClientNode). The type
+// string itself is stable, and that is what registry.bind needs.
+const PW_TYPE_INTERFACE_NODE: &[u8] = b"PipeWire:Interface:Node\0";
+
 use crate::mono_ns;
 
 /// How long after failing to connect, or after losing the daemon, the next attempt is made. A
@@ -774,7 +780,7 @@ unsafe fn watch_node(registry: *mut pws::pw_registry, link: &mut Link) {
             pws::pw_registry_methods,
             bind,
             id,
-            pws::PW_TYPE_INTERFACE_Node.as_ptr() as *const c_char,
+            PW_TYPE_INTERFACE_NODE.as_ptr() as *const c_char,
             pws::PW_VERSION_NODE,
             0
         ) as *mut pws::pw_proxy;
@@ -918,7 +924,7 @@ unsafe extern "C" fn on_global(
             &*(props as *const spa::utils::dict::DictRef),
         )
     };
-    if type_.to_bytes_with_nul() != pws::PW_TYPE_INTERFACE_Node {
+    if type_.to_bytes_with_nul() != PW_TYPE_INTERFACE_NODE {
         return;
     }
     if let Some(device) = Device::from_properties(|key| props.get(key)) {

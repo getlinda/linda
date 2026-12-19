@@ -71,7 +71,7 @@ if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 13) else 1)'; t
       && tar xzf Python-3.13.9.tgz \
       && cd Python-3.13.9 \
       && ./configure --prefix="$PY313" --enable-shared --with-ensurepip=install \
-           LDFLAGS='-Wl,-rpath,$ORIGIN/../lib' >/dev/null \
+           LDFLAGS="-Wl,-rpath,$PY313/lib" >/dev/null \
       && make -j"$(nproc)" >/dev/null 2>&1 \
       && make install >/dev/null)
   fi

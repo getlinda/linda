@@ -118,7 +118,7 @@ jobs:
       - name: Cache the wxPython build
         uses: actions/cache@v4
         with:
-          path: ~/wx-cache/wxpython-4.3.2/wx
+          path: ~/wx-cache/wxpython-4.3.2
           # por distribuição: o wx compila contra as bibliotecas dela (o
           # libjpeg.so.8 do Ubuntu não existe no Fedora)
           key: wxpython-4.3.2-${{ matrix.python }}-${{ matrix.receita }}-${{ matrix.image }}-${{ runner.arch }}-gtk3

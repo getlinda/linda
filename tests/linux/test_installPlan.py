@@ -9,6 +9,9 @@ from pathlib import Path
 
 
 def main(meson: str, build: Path) -> None:
+	class Skip(Exception):
+		pass
+
 	def run(*args: str) -> str:
 		done = subprocess.run(
 			[meson, *args],
@@ -18,7 +21,13 @@ def main(meson: str, build: Path) -> None:
 			check=False,
 		)
 		if done.returncode:
-			raise RuntimeError(done.stderr or done.stdout)
+			# O `meson` do PATH pode não ser o Meson de verdade (um wrapper ou
+			# console script que aponta para outro interpretador): sem um CLI
+			# utilizável o teste não tem o que verificar, então ele é pulado.
+			output = done.stderr or done.stdout
+			if "can't open file" in output or "No module named 'mesonbuild'" in output:
+				raise Skip(output)
+			raise RuntimeError(output)
 		return done.stdout
 
 	options = {
@@ -59,4 +68,10 @@ def main(meson: str, build: Path) -> None:
 
 
 if __name__ == "__main__":
-	main(sys.argv[1], Path(sys.argv[2]))
+	try:
+		main(sys.argv[1], Path(sys.argv[2]))
+	except Exception as error:
+		if type(error).__name__ == "Skip":
+			print(f"staged installation skipped: {error}", file=sys.stderr)
+			sys.exit(77)
+		raise

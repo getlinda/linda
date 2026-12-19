@@ -10,6 +10,12 @@
 # build: o Meson é quem decide o que é obrigatório.
 set -u
 PY="${1:?informe o interpretador}"
+# pip < 23 (Ubuntu 22.04 tem 22.0) nao aceita --break-system-packages
+if "$PY" -m pip install --help 2>/dev/null | grep -q -- "--break-system-packages"; then
+  PIP_FLAGS="--break-system-packages"
+else
+  PIP_FLAGS=""
+fi
 "$PY" -m pip --version >/dev/null 2>&1 || {
   echo "instalar_deps_python.sh: $PY sem pip" >&2
   exit 1
@@ -37,7 +43,7 @@ echo "== instalando ${#MODULOS[@]} módulos Python em $PY"
 # inteiro e os outros se perdem: instala um a um e segue, contando os que falham.
 FALHAS=0
 for m in "${MODULOS[@]}"; do
-  "$PY" -m pip install --break-system-packages --ignore-installed -q "$m" \
+  "$PY" -m pip install $PIP_FLAGS --ignore-installed -q "$m" \
     >/dev/null 2>&1 || { echo "== aviso: $m nao instalou"; FALHAS=$((FALHAS + 1)); }
 done
 # O PyGObject (gi) compila e pode falhar: tenta sozinho para não
@@ -49,5 +55,5 @@ if pkg-config --exists girepository-2.0; then
 else
   GI_PKG="pygobject>=3.50,<3.52"
 fi
-"$PY" -m pip install --break-system-packages --ignore-installed -q "$GI_PKG" >/dev/null 2>&1 || echo "== aviso: PyGObject nao instalou"
+"$PY" -m pip install $PIP_FLAGS --ignore-installed -q "$GI_PKG" >/dev/null 2>&1 || echo "== aviso: PyGObject nao instalou"
 echo "== módulos Python instalados"

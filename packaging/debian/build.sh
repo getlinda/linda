@@ -175,10 +175,10 @@ lib_depends() {
   find "$root" -type f \( -name '*.so' -o -name '*.so.*' -o -perm -u+x \) -print0 \
     | xargs -0 -r ldd 2>/dev/null | awk '/=> \//{print $3}' | sort -u \
     | while read -r lib; do
-        pkg="$(dpkg -S "$lib" 2>/dev/null | head -1 | cut -d: -f1 || true)"
+        pkg="$(dpkg -S "$lib" 2>/dev/null | grep -m1 -E '^[a-z0-9][a-z0-9+.-]*: ' | cut -d: -f1 || true)"
         if [ -z "$pkg" ]; then
           # merged-/usr systems report /lib/... and dpkg records /usr/lib/...
-          pkg="$(dpkg -S "/usr$lib" 2>/dev/null | head -1 | cut -d: -f1 || true)"
+          pkg="$(dpkg -S "/usr$lib" 2>/dev/null | grep -m1 -E '^[a-z0-9][a-z0-9+.-]*: ' | cut -d: -f1 || true)"
         fi
         if [ -n "$pkg" ]; then printf '%s\n' "$pkg"; fi
       done | sort -u | grep -v -E '^(linda|linda-python)$' | paste -sd, - || true

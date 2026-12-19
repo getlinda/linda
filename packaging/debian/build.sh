@@ -121,7 +121,7 @@ log "instalando as dependências de build da documentação (pip)"
 # (nh3, xkbcommon, url_normalize): pip os instala no interpretador do build,
 # então o recurso não se perde. Onde o apt já os tem, o pip não faz nada.
 log "instalando os módulos Python opcionais (pip)"
-"$PY" -m pip install --break-system-packages --ignore-installed -q   setuptools packaging meson nh3 xkbcommon url-normalize || true
+bash "$(dirname "${BASH_SOURCE[0]}")/instalar_deps_python.sh" "$PY"
 
 # ---------------------------------------------------------------- linda-python
 log "baixando os fontes do wxPython 4.3.2 e do detect-secrets 1.5.0"
@@ -251,21 +251,40 @@ if [ ! -d /usr/share/unicode/cldr/common/annotations ]; then
 fi
 # o Meson que o projeto exige (>=1.4) veio do pip, no diretorio do Python do build
 # o Meson/setuptools tem que existir no interpretador que o build usa
-"$PY" -m pip install --break-system-packages --ignore-installed -q \n  setuptools packaging meson >/dev/null 2>&1 || true
-MESON="$("$PY" -m mesonbuild.mesonmain --version >/dev/null 2>&1 && echo "$PY -m mesonbuild.mesonmain" || echo meson)"
+bash "$(dirname "${BASH_SOURCE[0]}")/instalar_deps_python.sh" "$PY"
+# o Meson que o projeto exige (>=1.4): o do pip, se ele responde
+# o meson do pip pode nao responder no -m (o console script existe):
+# procura o executavel dele antes de desistir
+if ! "$PY" -m mesonbuild.mesonmain --version >/dev/null 2>&1; then
+  _MESON_BIN="$(dirname "$PY")/meson"
+  [ -x "$_MESON_BIN" ] && export PATH="$(dirname "$PY"):$PATH"
+fi
+if "$PY" -m mesonbuild.mesonmain --version >/dev/null 2>&1; then
+  meson_cmd() { "$PY" -m mesonbuild.mesonmain "$@"; }
+else
+  meson_cmd() { meson "$@"; }
+fi
 rm -rf build-deb
-"$MESON" setup build-deb --prefix=/usr --libdir="lib/$MULTIARCH" \
+# o gi (PyGObject) do apt é do Python da distro: o Meson o procura no
+# interpretador do build, então o dist-packages entra no PYTHONPATH
+DIST_PKGS="$("$PY" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])" 2>/dev/null || true)"
+for d in /usr/lib/python3/dist-packages /usr/lib/python3.*/dist-packages; do
+  [ -d "$d/gi" ] && export PYTHONPATH="$d${PYTHONPATH:+:$PYTHONPATH}"
+done
+export PYTHONPATH
+
+meson_cmd setup build-deb --prefix=/usr --libdir="lib/$MULTIARCH" \
   -Dpython="$PY" \
   -Dprivate_modules="$PRIVATE" \
   -Despeak_data="$ESPEAK_DATA" $CLDR_ANOTACOES
-"$MESON" compile -C build-deb
+meson_cmd compile -C build-deb
 
 log "rodando as suítes portable e packaging do Meson"
-"$MESON" test -C build-deb --print-errorlogs --suite portable --suite packaging
+meson_cmd test -C build-deb --print-errorlogs --suite portable --suite packaging
 
 STAGE="$WORK/linda-root"
 rm -rf "$STAGE"
-DESTDIR="$STAGE" meson install -C build-deb --no-rebuild
+DESTDIR="$STAGE" meson_cmd install -C build-deb --no-rebuild
 # The installed launcher invokes the interpreter explicitly; the Python files
 # are imported, not executed through their shebang.
 find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +

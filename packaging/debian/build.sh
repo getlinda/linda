@@ -216,8 +216,9 @@ else
   PY_DEPS="python3 (>= 3.13), python3-numpy, python3-pil, python3-six"
   LAUNCH_PY="$PY"
 fi
-[ -n "$PY_LIBS" ] && [ -z "${PY313:-}" ] && PY_DEPS="$PY_DEPS, $PY_LIBS"
-[ -n "$PY_LIBS" ] && [ -n "${PY313:-}" ] && PY_DEPS="$PY_LIBS"
+if [ -n "${PY313:-}" ]; then
+  PY_DEPS="$(lib_depends "$STAGE_PY"), libgirepository-2.0-0, gir1.2-glib-2.0, gir1.2-atspi-2.0, gir1.2-gtk-3.0"
+fi
 mk_control "$STAGE_PY" linda-python 4.3.2-1 "$PY_DEPS" "" \
   "Private Python modules for the Linda screen reader (wxPython 4.3.2, detect-secrets)"
 dpkg-deb --root-owner-group --build "$STAGE_PY" \

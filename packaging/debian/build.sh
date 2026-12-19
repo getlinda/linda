@@ -213,7 +213,8 @@ if [ -n "${PY313:-}" ]; then
   # garante que o rpath relativo funcione após o patchelf/dpkg
   patchelf --set-rpath '$ORIGIN/../lib' "$STAGE_PY$PRIVATE/runtime/bin/python3" 2>/dev/null || true
   [ -n "$PY_LIBS" ] && DEPS_ARRAY+=("$PY_LIBS")
-  DEPS_ARRAY+=(libgirepository-2.0-0 gir1.2-glib-2.0 gir1.2-atspi-2.0 gir1.2-gtk-3.0)
+  DEPS_ARRAY+=(libgirepository-2.0-0 gir1.2-glib-2.0 gir1.2-atspi-2.0 gir1.2-gtk-3.0 \
+               libsdl2-2.0-0 libxtst6 libnotify4 libpcre2-32-0 libwebpdemux2)
   LAUNCH_PY="$PRIVATE/runtime/bin/python3"
 else
   DEPS_ARRAY+=("python3 (>= 3.13)" python3-numpy python3-pil python3-six)

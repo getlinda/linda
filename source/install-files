@@ -722,3 +722,5 @@ winBindings/icu.py
 winInputHook.py
 winKernel.py
 winUser.py
+notificationHistory.py
+gui/notificationHistory.py

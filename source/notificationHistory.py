@@ -159,6 +159,12 @@ def getActions(entry: NotificationEntry) -> list:
 	"""Discover actions still available on a notification."""
 	from logHandler import log
 
+	customActions = getattr(
+		entry.source, "getNotificationActions", None
+	)
+	if callable(customActions):
+		return customActions()
+
 	actions = []
 	stack = [entry.source] if entry.source is not None else []
 	visited = set()

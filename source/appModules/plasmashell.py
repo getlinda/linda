@@ -23,6 +23,44 @@ class PlasmaNotification(DesktopNotification):
 		)
 
 
+	def getNotificationActions(self) -> list:
+		"""Return one activation action per notification button."""
+		from logHandler import log
+
+		actions = []
+		stack = [self]
+		visited = set()
+
+		while stack and len(visited) < 64:
+			obj = stack.pop()
+			if obj is None:
+				continue
+
+			try:
+				key = obj.node.key
+				if key in visited:
+					continue
+				visited.add(key)
+
+				if getattr(obj, "atspiRole", None) == "button":
+					for index in range(obj.actionCount):
+						name = obj.getActionName(index)
+						if name and name.casefold() == "press":
+							actions.append(
+								(obj, index, obj.name or name)
+							)
+							break
+
+				stack.extend(reversed(obj.children))
+			except Exception:
+				log.debugWarning(
+					"Unable to inspect Plasma notification action",
+					exc_info=True,
+				)
+
+		return actions
+
+
 class AppModule(appModuleHandler.AppModule):
 	def chooseNVDAObjectOverlayClasses(self, obj, clsList):
 		if getattr(obj, "atspiRole", None) == "notification":

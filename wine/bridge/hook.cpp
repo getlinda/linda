@@ -372,19 +372,17 @@ static HRESULT WINAPI My_UiaRaiseNotificationEvent(
 	BSTR displayString,
 	BSTR activityId
 ) {
-	(void)notificationKind;
 	(void)activityId;
 	if (get_sink_hwnd()) {
 		linda_hook_uia_msg_t msg;
 		memset(&msg, 0, sizeof(msg));
-		msg.event_kind = LINDA_UIA_EV_AUTOMATION;
+		msg.event_kind = LINDA_UIA_EV_NOTIFICATION;
 		msg.hwnd = (uint64_t)(uintptr_t)resolve_provider_hwnd(pProvider);
 		msg.win_pid = GetCurrentProcessId();
 		msg.thread_id = GetCurrentThreadId();
-		msg.uia_event_id = 20024; /* UIA_LiveRegionChangedEventId */
-		msg.prop_id = notificationProcessing;
-		msg.has_num = 1;
-		msg.num_val = (double)notificationKind;
+		msg.uia_event_id = 2003; /* UIA_NotificationEventId */
+		msg.notif_kind = (int32_t)notificationKind;
+		msg.notif_processing = (int32_t)notificationProcessing;
 		bool is_pw = fill_provider_basic(pProvider, &msg);
 		if (displayString && displayString[0]) {
 			wcsncpy(msg.str_val, displayString, 511);

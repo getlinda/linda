@@ -72,6 +72,7 @@ extern "C" {
 #define LINDA_UIA_EV_AUTOMATION 1u
 #define LINDA_UIA_EV_PROPCHANGED 2u
 #define LINDA_UIA_EV_STRUCTURE 3u
+#define LINDA_UIA_EV_NOTIFICATION 4u
 
 #pragma pack(push, 1)
 typedef struct {
@@ -107,6 +108,8 @@ typedef struct {
 	int64_t provider_lres;
 	wchar_t name[256];
 	wchar_t str_val[512];
+	int32_t notif_kind;
+	int32_t notif_processing;
 } linda_hook_uia_msg_t;
 
 typedef struct {
@@ -193,6 +196,9 @@ typedef struct {
 	char live_politeness[16];
 	bool has_live_text;
 	wchar_t live_text[BRIDGE_VALUE_MAX];
+	bool has_notification;
+	int32_t notification_kind;
+	int32_t notification_processing;
 	int32_t vbuf_doc_handle;
 	int32_t vbuf_id;
 

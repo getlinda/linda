@@ -556,6 +556,9 @@ def shouldAcceptWineEvent(sessionId: int, kind: str, snapshot: dict[str, Any] | 
 		return False
 	if kind == "liveRegion":
 		return manager.isForegroundProcessOrWindow(sessionId, snapshot)
+	if kind == "notification":
+		# Like NVDA, do not announce UIA notifications from background applications.
+		return manager.isForegroundProcessOrWindow(sessionId, snapshot)
 	return True
 
 

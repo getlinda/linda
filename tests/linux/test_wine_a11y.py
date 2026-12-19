@@ -96,6 +96,9 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			"value": snap.get("value"),
 			"role": snap.get("role"),
 			"states": snap.get("states"),
+			"liveText": snap.get("liveText"),
+			"notificationKind": snap.get("notificationKind"),
+			"notificationProcessing": snap.get("notificationProcessing"),
 		}
 		with self._eventsLock:
 			self._wineEvents.append(entry)
@@ -2902,10 +2905,26 @@ def test_customUiaProviderAndEvents(
 	else:
 		raise AssertionError(f"Expected structureChange and ExpandNodeRenamed nameChange, got {evs!r}")
 
-	# A notification can carry its own display string without a resolvable UIA object.
+	# A notification keeps its UIA identity instead of masquerading as a live region,
+	# and the kind/processing instructions reach the Wine NVDAObject as event params.
 	mark = wineRig.desktop.mark()
+	wineRig.query("clearWineEvents")
 	wineRig.desktop.press("F3")
 	wineRig.desktop.expect("Inventory updated", since=mark)
+	deadline = time.monotonic() + 5.0
+	while time.monotonic() < deadline:
+		evs = wineRig.query("getWineEvents")["events"]
+		notif = [e for e in evs if e.get("kind") == "notification"]
+		if any(e.get("liveText") == "Inventory updated" for e in notif):
+			break
+		time.sleep(0.1)
+	else:
+		raise AssertionError(f"Expected an Inventory updated notification, got {evs!r}")
+	notifEv = next(e for e in notif if e.get("liveText") == "Inventory updated")
+	assert notifEv["api"] == "uia"
+	assert notifEv["notificationKind"] == 4  # NotificationKind_Other
+	assert notifEv["notificationProcessing"] == 2  # NotificationProcessing_All
+	assert not any(e.get("kind") == "liveRegion" for e in evs if e.get("liveText") == "Inventory updated")
 
 	wineRig.finishClean()
 

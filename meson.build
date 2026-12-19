@@ -55,15 +55,9 @@ if get_option('program')
   if private_modules != ''
     probe_env.prepend('PYTHONPATH', private_modules)
   endif
-  # gi/GObject typelibs come from the distribution's python3-gi, which is
-  # installed for the distribution's interpreter: the build interpreter (a
-  # newer Python compiled beside it) only finds them through dist-packages.
-  dist_packages = run_command(python, '-c',
-    'import glob; print(":".join(sorted(glob.glob("/usr/lib/python3/dist-packages") + glob.glob("/usr/lib/python3.*/dist-packages"))))',
-    check: true, env: probe_env).stdout().strip()
-  if dist_packages != ''
-    probe_env.prepend('PYTHONPATH', dist_packages)
-  endif
+  # gi/GObject typelibs come from the pip-built PyGObject (the distribution's
+  # python3-gi is compiled for another interpreter, so it cannot be imported
+  # by the build Python). libgirepository2.0-dev is installed by build.sh.
   if not python.language_version().version_compare('>=3.13')
     error('Linda requires Python 3.13 or newer; @0@ is Python @1@'.format(
       python.full_path(), python.language_version(),

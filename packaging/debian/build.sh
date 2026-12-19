@@ -226,11 +226,37 @@ else
   LAUNCH_PY="$PY"
 fi
 PY_DEPS="$(printf '%s\n' "${DEPS_ARRAY[@]}" | paste -sd, -)"
-mk_control "$STAGE_PY" linda-python 4.3.2-1 "$PY_DEPS" "" \
-  "Private Python modules for the Linda screen reader (wxPython 4.3.2, detect-secrets)"
-dpkg-deb --root-owner-group --build "$STAGE_PY" \
-  "$OUT/linda-python_4.3.2-1_${ARCH}.deb" >/dev/null
-log "linda-python_4.3.2-1_${ARCH}.deb pronto"
+if [ "${LINDA_SPLIT_PYTHON:-0}" = 1 ]; then
+  # Pacotes <100 MB para caber no git do GitHub (sem git-lfs): o pacote unico
+  # com CPython + wx tem ~190 MB e o GitHub bloqueia arquivos >100 MB no git.
+  # Mesmo conteudo e caminhos de instalacao de linda-python, so dividido em
+  # dois .deb; linda passa a depender dos dois.
+  STAGE_WX="$WORK/linda-python-wx-root"
+  STAGE_RT="$WORK/linda-python-runtime-root"
+  rm -rf "$STAGE_WX" "$STAGE_RT"
+  mkdir -p "$STAGE_WX$PRIVATE" "$STAGE_RT$PRIVATE" \
+           "$STAGE_WX/usr/share/doc/linda-python" "$STAGE_RT/usr/share/doc/linda-python"
+  cp -a "$STAGE_PY$PRIVATE/wx" "$STAGE_WX$PRIVATE/"
+  cp -a "$STAGE_PY$PRIVATE/detect_secrets" "$STAGE_WX$PRIVATE/"
+  cp -a "$STAGE_PY$PRIVATE/louis" "$STAGE_WX$PRIVATE/"
+  cp -a "$STAGE_PY$PRIVATE"/liblouis.so* "$STAGE_WX$PRIVATE/" 2>/dev/null || true
+  cp -a "$STAGE_PY$PRIVATE/runtime" "$STAGE_RT$PRIVATE/"
+  mk_control "$STAGE_WX" linda-python-wx 4.3.2-1 "$PY_DEPS" "" \
+    "Private wxPython 4.3.2 modules for the Linda screen reader"
+  mk_control "$STAGE_RT" linda-python-runtime 4.3.2-1 "$PY_DEPS" "" \
+    "Private Python 3.13 runtime and modules for the Linda screen reader"
+  dpkg-deb --root-owner-group --build "$STAGE_WX" \
+    "$OUT/linda-python-wx_4.3.2-1_${ARCH}.deb" >/dev/null
+  dpkg-deb --root-owner-group --build "$STAGE_RT" \
+    "$OUT/linda-python-runtime_4.3.2-1_${ARCH}.deb" >/dev/null
+  log "linda-python-wx e linda-python-runtime prontos"
+else
+  mk_control "$STAGE_PY" linda-python 4.3.2-1 "$PY_DEPS" "" \
+    "Private Python modules for the Linda screen reader (wxPython 4.3.2, detect-secrets)"
+  dpkg-deb --root-owner-group --build "$STAGE_PY" \
+    "$OUT/linda-python_4.3.2-1_${ARCH}.deb" >/dev/null
+  log "linda-python_4.3.2-1_${ARCH}.deb pronto"
+fi
 
 # The private modules at the path the package installs them to, so Meson sees them.
 mkdir -p "$PRIVATE"
@@ -308,12 +334,18 @@ find "$STAGE/usr/share/linda" -name '*.py' -exec chmod 0644 {} +
 sed -i '1{/^#!/d;}' "$STAGE/usr/share/linda/linda.py"
 
 L_LIBS="$(lib_depends "$STAGE")"
+# Com a divisão ativa, o leitor depende dos dois pacotes privados em vez do unico.
+if [ "${LINDA_SPLIT_PYTHON:-0}" = 1 ]; then
+  PY_PKG_DEPS="linda-python-wx (>= 4.3.2), linda-python-runtime (>= 4.3.2)"
+else
+  PY_PKG_DEPS="linda-python (>= 4.3.2)"
+fi
 if [ -n "${PY313:-}" ]; then
   # Python e todos os módulos são privados: só as bibliotecas de sistema e
   # linda-python nas dependências (as python3-* do apt não existem na release).
-  L_DEPS="linda-python (>= 4.3.2), liblouis-data, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu$(pkg-config --modversion icu-uc | cut -d. -f1), $ATSI_RT"
+  L_DEPS="$PY_PKG_DEPS, liblouis-data, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu$(pkg-config --modversion icu-uc | cut -d. -f1), $ATSI_RT"
 else
-  L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-cffi, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, linda-python (>= 4.3.2), liblouis-data, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu$(pkg-config --modversion icu-uc | cut -d. -f1), $ATSI_RT"
+  L_DEPS="python3 (>= 3.13), python3-configobj, python3-cryptography, python3-cffi, python3-gi, gir1.2-atspi-2.0, gir1.2-gtk-3.0, python3-louis, python3-markdown, python3-nh3, python3-pyphen, python3-regex, python3-requests, python3-schedule, python3-serial, python3-xlib, python3-numpy, python3-pil, python3-yaml, python3-six, $PY_PKG_DEPS, liblouis-data, unicode-cldr-core, libespeak-ng1, espeak-ng-data, libicu$(pkg-config --modversion icu-uc | cut -d. -f1), $ATSI_RT"
 fi
 [ -n "$L_LIBS" ] && L_DEPS="$L_DEPS, $L_LIBS"
 mk_control "$STAGE" linda "$DEB_VERSION" "$L_DEPS" "linda-keyd, python3-brlapi, python3-pywayland" \

@@ -45,6 +45,24 @@ def addNotification(
 	)
 
 
+def addNativeNotification(text, source):
+	"""Retain or replace a native desktop notification."""
+	if not text.strip():
+		return
+	for entry in list(_history):
+		previous = entry.source
+		if (
+			getattr(previous, "service", None) is source.service
+			and getattr(previous, "owner", None) == source.owner
+			and getattr(previous, "nid", None) == source.nid
+		):
+			entry.text = text
+			entry.timestamp = time.time()
+			entry.source = source
+			return
+	addNotification(text, source)
+
+
 def getNotifications() -> list[NotificationEntry]:
 	"""Return notifications in newest-first order."""
 	return list(reversed(_history))

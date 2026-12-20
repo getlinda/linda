@@ -23,6 +23,24 @@ class PlasmaNotification(DesktopNotification):
 		)
 
 
+	def event_alert(self):
+		from linuxPlatform import plasmaNotifications
+		if not plasmaNotifications.isActive():
+			super().event_alert()
+			return
+		# Keep existing speech behavior while the watcher records history.
+		import config
+		import ui
+		text = self.notificationText
+		spoken = (self.node.key, text)
+		if not text or DesktopNotification._lastSpoken == spoken:
+			return
+		DesktopNotification._lastSpoken = spoken
+		if config.conf["presentation"]["reportHelpBalloons"]:
+			ui.message(text)
+
+	event_show = event_alert
+
 	def getNotificationActions(self) -> list:
 		"""Return one activation action per notification button."""
 		from logHandler import log

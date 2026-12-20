@@ -382,7 +382,7 @@ class _Watcher:
 def start():
     global _service
 
-    if os.environ.get("LINDA_PLASMA_NOTIFICATIONS") != "1":
+    if os.environ.get("LINDA_PLASMA_NOTIFICATIONS") == "0":
         return
 
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")

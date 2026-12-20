@@ -23,6 +23,32 @@ class PlasmaNotification(DesktopNotification):
 		)
 
 
+	def event_alert(self):
+		import config
+		import notificationHistory
+		import ui
+		from linuxPlatform import plasmaNotifications
+
+		text = self.notificationText
+		spoken = (self.node.key, text)
+		if not text or DesktopNotification._lastSpoken == spoken:
+			return
+
+		DesktopNotification._lastSpoken = spoken
+
+		source = plasmaNotifications.matchNotification(
+			self.name, self.description
+		)
+
+		notificationHistory.addNotification(
+			text, source if source is not None else self
+		)
+
+		if config.conf["presentation"]["reportHelpBalloons"]:
+			ui.message(text)
+
+	event_show = event_alert
+
 	def getNotificationActions(self) -> list:
 		"""Return one activation action per notification button."""
 		from logHandler import log

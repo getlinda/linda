@@ -9,6 +9,7 @@ import re
 import shlex
 import subprocess
 import threading
+import time
 from html.parser import HTMLParser
 
 from logHandler import log
@@ -88,6 +89,10 @@ class NativeNotification:
         self.notifyRc = _metadata(hints.get("x-kde-appname"))
         self.eventId = _metadata(hints.get("x-kde-eventId"))
         self.closed = False
+        self.matched = False
+        self.received = time.monotonic()
+        self.title = ""
+        self.description = ""
 
     def isAvailable(self):
         return (
@@ -154,14 +159,36 @@ class NativeNotification:
         self.service.invoke(self, key)
 
 
-def _record(source, text):
-    if source.service is not _service or _locked():
-        source.closed = True
-        return
+def _normalize(text):
+    return " ".join(text.split())
 
-    import notificationHistory
 
-    notificationHistory.addNativeNotification(text, source)
+def matchNotification(title, description):
+    """Match a visible accessible notification to native metadata."""
+    if not isActive() or _locked():
+        return None
+
+    title = _normalize(title or "")
+    description = _normalize(description or "")
+    now = time.monotonic()
+
+    with _service.recordsLock:
+        matches = [
+            record
+            for record in _service.records.values()
+            if not record.closed
+            and not record.matched
+            and now - record.received <= 10
+            and record.title == title
+            and record.description == description
+        ]
+
+        if len(matches) != 1:
+            return None
+
+        record = matches[0]
+        record.matched = True
+        return record
 
 
 class _Watcher:
@@ -174,6 +201,7 @@ class _Watcher:
         self.owner = None
         self.active = False
         self.records = {}
+        self.recordsLock = threading.RLock()
         self.thread = threading.Thread(
             target=self.run,
             name="lindaPlasmaNotifications",
@@ -198,9 +226,10 @@ class _Watcher:
 
     def invalidate(self):
         self.active = False
-        for record in self.records.values():
-            record.closed = True
-        self.records.clear()
+        with self.recordsLock:
+            for record in self.records.values():
+                record.closed = True
+            self.records.clear()
 
     def run(self):
         from gi.repository import Gio
@@ -282,9 +311,10 @@ class _Watcher:
             self.register()
 
     def closeNotification(self, nid):
-        record = self.records.pop(nid, None)
-        if record is not None:
-            record.closed = True
+        with self.recordsLock:
+            record = self.records.pop(nid, None)
+            if record is not None:
+                record.closed = True
 
     def notificationClosed(
         self, connection, sender, path, interface, signal, parameters
@@ -322,26 +352,24 @@ class _Watcher:
                         self, sender, nid, actions, hints
                     )
 
-                    self.records[nid] = source
+                    source.title = _normalize(title)
+                    displayApp = hints.get(
+                        "x-kde-display-appname", app
+                    )
+                    if not isinstance(displayApp, str):
+                        displayApp = app
 
-                    while len(self.records) > 100:
-                        self.closeNotification(
-                            next(iter(self.records))
-                        )
-
-                    text = ", ".join(
-                        part for part in (
-                            plainText(app),
-                            plainText(title),
-                            plainText(body),
-                        ) if part
+                    source.description = _normalize(
+                        plainText(body) + " from " + displayApp
                     )
 
-                    import queueHandler
-                    queueHandler.queueFunction(
-                        queueHandler.eventQueue,
-                        _record, source, text,
-                    )
+                    with self.recordsLock:
+                        self.records[nid] = source
+
+                        while len(self.records) > 100:
+                            self.closeNotification(
+                                next(iter(self.records))
+                            )
 
             invocation.return_value(None)
 

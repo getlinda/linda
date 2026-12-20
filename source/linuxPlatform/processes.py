@@ -42,6 +42,7 @@ portedAppModules: frozenset[str] = frozenset(
 		"mate_screensaver_dialog",
 		"wnck_applet",
 		"soffice",
+		"poedit",
 	},
 )
 #: The app modules for the desktops' own shells, written for Wayland sessions and proven only there: in

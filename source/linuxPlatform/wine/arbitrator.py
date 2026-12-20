@@ -570,7 +570,7 @@ def shouldAcceptWineEvent(sessionId: int, kind: str, snapshot: dict[str, Any] | 
 		return manager.hasActiveSessions()
 	if not isWineForeground():
 		return False
-	if kind in ("liveRegion", "notification"):
+	if kind == "liveRegion":
 		return manager.isForegroundProcessOrWindow(sessionId, snapshot)
 	return True
 

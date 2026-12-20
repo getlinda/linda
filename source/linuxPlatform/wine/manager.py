@@ -38,7 +38,6 @@ _EVENT_NAME_MAP = {
 	"textInsert": "textInsert",
 	"textRemove": "textRemove",
 	"liveRegion": "liveRegionChange",
-	"notification": "UIA_notification",
 	"alert": "alert",
 	"show": "show",
 	"documentLoadComplete": "documentLoadComplete",
@@ -834,6 +833,41 @@ def isForegroundProcessOrWindow(sessionId: int, snap: dict[str, Any] | None) -> 
 	return True
 
 
+_NOTIFICATION_PROCESSING_IMPORTANT_MOST_RECENT = 1
+_NOTIFICATION_PROCESSING_MOST_RECENT = 3
+
+
+def _announceUiaNotification(snap: dict[str, Any] | None) -> None:
+	"""Present a UIA notification raised by a bridged Wine application.
+
+	Runs on the event queue. Mirrors the Orca Wine Bridge and the NVDA controller
+	client: the display string is always announced, regardless of which process
+	raised the notification, and current speech is cancelled first when the program
+	asked for the most recent notification to win. An empty display string only
+	cancels speech for those processing values.
+	"""
+	import speech
+	import ui
+
+	if snap is None:
+		return
+	text = snap.get("liveText")
+	if not isinstance(text, str):
+		text = ""
+	processing = snap.get("notificationProcessing")
+	interrupt = processing in (
+		_NOTIFICATION_PROCESSING_IMPORTANT_MOST_RECENT,
+		_NOTIFICATION_PROCESSING_MOST_RECENT,
+	)
+	if not text.strip():
+		if interrupt:
+			speech.cancelSpeech()
+		return
+	if interrupt:
+		speech.cancelSpeech()
+	ui.message(text)
+
+
 def _onA11yEvent(session: WineSession, method: str, params: dict[str, Any]) -> None:
 	global _batchTs, _batchArbVersion, _batchFgAccepted
 	_ensureSession(session)
@@ -873,6 +907,17 @@ def _onA11yEvent(session: WineSession, method: str, params: dict[str, Any]) -> N
 
 	snap = _registerSnapshot(session.sessionId, params.get("snapshot"))
 	objId = params.get("id") or (snap.get("id") if snap else None)
+
+	if kind == "notification":
+		# A UIA notification raised by a program is a user-directed message, like a
+		# controller-client speakText call. Deliver it directly, without foreground,
+		# application or object filtering, so background and windowless providers
+		# are announced reliably.
+		import queueHandler
+
+		queueHandler.queueFunction(queueHandler.eventQueue, _announceUiaNotification, snap)
+		return
+
 	if not isinstance(objId, str) or not objId:
 		return
 
@@ -885,7 +930,7 @@ def _onA11yEvent(session: WineSession, method: str, params: dict[str, Any]) -> N
 
 	from . import arbitrator
 
-	if kind in ("alert", "liveRegion", "notification"):
+	if kind in ("alert", "liveRegion"):
 		if not arbitrator.shouldAcceptWineEvent(session.sessionId, kind, snap):
 			return
 	else:
@@ -918,17 +963,7 @@ def _onA11yEvent(session: WineSession, method: str, params: dict[str, Any]) -> N
 			_batchCoalescedKeys.add((session.sessionId, objId, kind))
 			if eventHandler.isPendingEvents(nvdaEvent, obj):
 				return
-		if kind == "notification" and snap is not None:
-			# Preserve each message even if the same provider sends another before dispatch.
-			eventHandler.queueEvent(
-				nvdaEvent,
-				obj,
-				notificationKind=snap.get("notificationKind"),
-				notificationProcessing=snap.get("notificationProcessing"),
-				displayString=snap.get("liveText"),
-			)
-		else:
-			eventHandler.queueEvent(nvdaEvent, obj)
+		eventHandler.queueEvent(nvdaEvent, obj)
 
 
 def _onVbufAllocShmRequest(

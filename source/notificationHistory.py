@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
 	from NVDAObjects import NVDAObject
+	from linuxPlatform.plasmaNotifications import NativeNotification
 
 
 MAX_NOTIFICATIONS = 100
@@ -20,7 +21,7 @@ MAX_NOTIFICATIONS = 100
 class NotificationEntry:
 	text: str
 	timestamp: float
-	source: "NVDAObject | None" = None
+	source: "NVDAObject | NativeNotification | None" = None
 
 
 _history: deque[NotificationEntry] = deque(
@@ -29,12 +30,18 @@ _history: deque[NotificationEntry] = deque(
 _current: NotificationEntry | None = None
 
 
+def isLocked() -> bool:
+	from winAPI.sessionTracking import isLockScreenModeActive
+
+	return isLockScreenModeActive()
+
+
 def addNotification(
 	text: str,
-	source: "NVDAObject | None" = None,
+	source: "NVDAObject | NativeNotification | None" = None,
 ) -> None:
 	"""Retain a desktop notification for later review."""
-	if not text.strip():
+	if isLocked() or not text.strip():
 		return
 	_history.append(
 		NotificationEntry(
@@ -45,27 +52,9 @@ def addNotification(
 	)
 
 
-def addNativeNotification(text, source):
-	"""Retain or replace a native desktop notification."""
-	if not text.strip():
-		return
-	for entry in list(_history):
-		previous = entry.source
-		if (
-			getattr(previous, "service", None) is source.service
-			and getattr(previous, "owner", None) == source.owner
-			and getattr(previous, "nid", None) == source.nid
-		):
-			entry.text = text
-			entry.timestamp = time.time()
-			entry.source = source
-			return
-	addNotification(text, source)
-
-
 def getNotifications() -> list[NotificationEntry]:
 	"""Return notifications in newest-first order."""
-	return list(reversed(_history))
+	return [] if isLocked() else list(reversed(_history))
 
 
 def clear() -> None:
@@ -127,7 +116,7 @@ def presentLatest() -> None:
 	global _current
 	import ui
 
-	if not _history:
+	if isLocked() or not _history:
 		ui.message(_("No notifications"))
 		return
 
@@ -149,7 +138,7 @@ def _move(step: int) -> None:
 	global _current
 	import ui
 
-	entries = list(_history)
+	entries = [] if isLocked() else list(_history)
 
 	if not entries:
 		ui.message(_("No notifications"))
@@ -176,6 +165,9 @@ def _move(step: int) -> None:
 def getActions(entry: NotificationEntry) -> list:
 	"""Discover actions still available on a notification."""
 	from logHandler import log
+
+	if isLocked():
+		return []
 
 	customActions = getattr(
 		entry.source, "getNotificationActions", None
@@ -222,6 +214,9 @@ def getActions(entry: NotificationEntry) -> list:
 def activateAction(action: tuple) -> bool:
 	"""Invoke an action on a notification that is still available."""
 	from logHandler import log
+
+	if isLocked():
+		return False
 
 	obj, index, label = action
 	try:

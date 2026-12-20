@@ -165,25 +165,25 @@ def _normalize(text):
 
 def matchNotification(title, description):
     """Match a visible accessible notification to native metadata."""
-    if not isActive() or _locked():
+    service = _service
+    if service is None or not service.active or _locked():
         return None
 
     title = _normalize(title or "")
     description = _normalize(description or "")
     now = time.monotonic()
 
-    with _service.recordsLock:
+    with service.recordsLock:
         matches = [
             record
-            for record in _service.records.values()
+            for record in service.records.values()
             if not record.closed
-            and not record.matched
             and now - record.received <= 10
             and record.title == title
             and record.description == description
         ]
 
-        if len(matches) != 1:
+        if len(matches) != 1 or matches[0].matched:
             return None
 
         record = matches[0]

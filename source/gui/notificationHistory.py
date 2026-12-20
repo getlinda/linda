@@ -81,6 +81,8 @@ class NotificationHistoryDialog(wx.Dialog):
 		self.notificationList.SetFocus()
 
 	def getSelected(self):
+		if notificationHistory.isLocked():
+			return None
 		index = self.notificationList.GetFirstSelected()
 		if 0 <= index < len(self.entries):
 			return self.entries[index]
@@ -142,7 +144,9 @@ class NotificationHistoryDialog(wx.Dialog):
 			self,
 		) == wx.YES:
 			notificationHistory.clear()
-			self.refresh()
+			self.EndModal(wx.ID_OK)
+			import ui
+			wx.CallAfter(ui.message, _("No notifications"))
 
 
 _dialogOpen = False

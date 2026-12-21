@@ -100,7 +100,7 @@ def detectDisplayManagers(root: str = "/") -> list[str]:
 	dmService = _rootPath(root, "etc/systemd/system/display-manager.service")
 	if os.path.islink(dmService):
 		target = os.path.basename(os.readlink(dmService)).lower()
-		for dm in ("lightdm", "gdm", "sddm"):
+		for dm in ("lightdm", "gdm", "sddm", "plasmalogin"):
 			if dm in target:
 				_add(dm)
 
@@ -112,7 +112,7 @@ def detectDisplayManagers(root: str = "/") -> list[str]:
 		try:
 			with open(defaultDm, encoding="utf-8") as handle:
 				content = handle.read().strip().lower()
-			for dm in ("lightdm", "gdm", "sddm"):
+			for dm in ("lightdm", "gdm", "sddm", "plasmalogin"):
 				if dm in content:
 					_add(dm)
 		except OSError:
@@ -127,6 +127,9 @@ def detectDisplayManagers(root: str = "/") -> list[str]:
 		_add("gdm")
 	if os.path.isdir(_rootPath(root, "etc/sddm.conf.d")) or os.path.isfile(_rootPath(root, "etc/sddm.conf")):
 		_add("sddm")
+
+	if os.path.isdir(_rootPath(root, "etc/plasmalogin")) or os.path.isfile(_rootPath(root, "etc/plasmalogin.conf")):
+		_add("plasmalogin")
 
 	return detected
 
@@ -143,18 +146,32 @@ def _isLightdmEnabled(root: str) -> bool:
 		return False
 
 
+def _serviceTarget(dm: str) -> str:
+	return {
+		"gdm": "graphical-session.target",
+		"sddm": "default.target",
+		"plasmalogin": "plasma-login-wayland.target",
+	}[dm]
+
+
 def _serviceFiles(dm: str, root: str) -> dict[Path, str]:
 	"""A user service restricted to the greeter account, never a root display setup hook."""
 	command = _readerCommand(root)
 	units = Path(root, "etc/systemd/user")
 	name = f"linda-{dm}.service"
 	files = {}
+	target = _serviceTarget(dm)
 	if dm == "gdm":
-		target = "graphical-session.target"
 		conditions = "ConditionUser=|gdm\nConditionUser=|Debian-gdm\nConditionUser=|gdm-greeter"
 		args = "--secure --disable-addons"
+	elif dm == "plasmalogin":
+		conditions = (
+			"ConditionUser=plasmalogin\n"
+			"After=plasma-login-kwin_wayland.service\n"
+			"BindsTo=plasma-login-kwin_wayland.service plasma-login.service"
+		)
+		args = "--secure --disable-addons"
 	else:
-		target = "default.target"
 		conditions = "ConditionUser=sddm"
 		args = "--sddm-greeter"
 		files[Path(root, _SDDM_DROPIN)] = (
@@ -188,7 +205,7 @@ def isEnabled(root: str = "/") -> bool:
 	for dm in dms:
 		if dm == "lightdm" and _isLightdmEnabled(root):
 			return True
-		if dm in ("gdm", "sddm") and _serviceEnabled(dm, root):
+		if dm in ("gdm", "sddm", "plasmalogin") and _serviceEnabled(dm, root):
 			return True
 	return False
 
@@ -282,7 +299,7 @@ def _configureService(dm: str, enable: bool, root: str) -> None:
 		for path, data in _serviceFiles(dm, root).items():
 			_writeFile(str(path), data)
 	else:
-		target = "graphical-session.target" if dm == "gdm" else "default.target"
+		target = _serviceTarget(dm)
 		name = f"linda-{dm}.service"
 		_removeFile(_rootPath(root, f"etc/systemd/user/{target}.d/50-{name}.conf"))
 		_removeFile(_rootPath(root, f"etc/systemd/user/{name}"))
@@ -316,7 +333,7 @@ def _applyLocalEnabled(enable: bool, root: str = "/") -> None:
 		_checkInstalledRuntime()
 	dms = detectDisplayManagers(root)
 	if not dms:
-		raise LoginScreenError("No supported display manager (LightDM, GDM, or SDDM) was detected.")
+		raise LoginScreenError("No supported display manager (LightDM, GDM, SDDM, or Plasma Login Manager) was detected.")
 	for dm in dms:
 		if dm == "lightdm":
 			_configureLightdm(enable, root)

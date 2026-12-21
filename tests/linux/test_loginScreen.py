@@ -285,7 +285,7 @@ def test_refuseUntrustedInterpreterBeforeRegistration(monkeypatch):
 		loginScreen._checkInstalledRuntime()
 
 
-@pytest.mark.parametrize("dm", ["gdm", "sddm"])
+@pytest.mark.parametrize("dm", ["gdm", "sddm", "plasmalogin"])
 def test_greeterServiceRecoveryIsBounded(tmp_path, dm):
 	installReader(tmp_path)
 	loginScreen._configureService(dm, True, str(tmp_path))
@@ -296,3 +296,50 @@ def test_greeterServiceRecoveryIsBounded(tmp_path, dm):
 	assert "StartLimitBurst=3" in lines
 	assert "StartLimitIntervalSec=180" in lines
 	assert lines.index("StartLimitBurst=3") < lines.index("[Service]") < lines.index("Restart=on-failure")
+
+
+def test_detectAndConfigurePlasmaLogin(tmp_path: Path) -> None:
+	dmLink = tmp_path / "etc/systemd/system/display-manager.service"
+	dmLink.parent.mkdir(parents=True)
+	dmLink.symlink_to("/usr/lib/systemd/system/plasmalogin.service")
+
+	# Other installed display managers must not override the selected one.
+	(tmp_path / "etc/gdm").mkdir()
+	(tmp_path / "etc/sddm.conf.d").mkdir()
+
+	root = str(tmp_path)
+	assert loginScreen.detectDisplayManagers(root) == ["plasmalogin"]
+	assert not loginScreen.isEnabled(root)
+
+	installReader(tmp_path)
+	loginScreen.setEnabled(True, root=root)
+	assert loginScreen.isEnabled(root)
+
+	unit = tmp_path / "etc/systemd/user/linda-plasmalogin.service"
+	dropin = (
+		tmp_path
+		/ "etc/systemd/user/plasma-login-wayland.target.d"
+		/ "50-linda-plasmalogin.service.conf"
+	)
+	content = unit.read_text()
+	assert "ConditionUser=plasmalogin" in content
+	assert "PartOf=plasma-login-wayland.target" in content
+	assert "After=plasma-login-kwin_wayland.service" in content
+	assert "BindsTo=plasma-login-kwin_wayland.service plasma-login.service" in content
+	assert "Environment=XDG_SESSION_CLASS=greeter" in content
+	assert "ExecStart=/usr/local/bin/linda --secure --disable-addons" in content
+	assert dropin.read_text() == "[Unit]\nWants=linda-plasmalogin.service\n"
+	assert not (tmp_path / "etc/sddm.conf.d/50-linda-a11y.conf").exists()
+	assert not (tmp_path / "etc/systemd/user/linda-gdm.service").exists()
+
+	loginScreen.setEnabled(False, root=root)
+	assert not loginScreen.isEnabled(root)
+	assert not unit.exists()
+	assert not dropin.exists()
+
+
+def test_detectPlasmaLoginFromConfiguration(tmp_path: Path) -> None:
+	config = tmp_path / "etc/plasmalogin.conf"
+	config.parent.mkdir()
+	config.write_text("[General]\n")
+	assert loginScreen.detectDisplayManagers(str(tmp_path)) == ["plasmalogin"]

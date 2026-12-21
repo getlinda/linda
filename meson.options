@@ -44,3 +44,9 @@ option('prebuilt_wine', type: 'string', value: '',
   description: 'A directory holding bin/, bin64/, and bin32/ of Wine PE binaries from an earlier build, installed instead of building them')
 option('rig_tests', type: 'feature', value: 'disabled',
   description: 'Register tests that start a private desktop in the Linux test rig')
+
+option('configure_system',
+  type: 'boolean',
+  value: false,
+  description: 'Configure the live system after native installation of the keyboard helper',
+)

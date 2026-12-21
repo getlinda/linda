@@ -83,41 +83,49 @@ Before removing the helper, make sure you can still use your desktop. On Wayland
 
 Use this route if there is no package for your system. You need Git, Meson 1.4 or newer, Ninja, Python 3, pkg-config, a C++20 compiler, Linux input headers and the development files for D-Bus and libevdev. Look for `libdbus-1-dev` and `libevdev-dev` on Debian or Ubuntu, `dbus-devel` and `libevdev-devel` on Fedora, or `dbus` and `libevdev` on Arch.
 
-Build just the keyboard helper with its system service files. Use `/usr` so polkit can find the action. Compile and test as yourself, then install the built files as root.
+Build just the keyboard helper with its system service files.
+Use `/usr` so polkit can find the action.
+Compile and test as yourself before installing as root.
 
 ```sh
 git clone https://github.com/getlinda/linda
 cd linda
-meson setup build-keyd --prefix=/usr -Dprogram=false -Dkeyd_only=true -Dkeyd_service=true
+meson setup build-keyd --prefix=/usr --datadir=share -Dprogram=false -Dkeyd_only=true -Dkeyd_service=true -Dconfigure_system=true
 meson compile -C build-keyd
 meson test -C build-keyd --suite engine
+sudo python3 -I -B tools/configure-system /usr --validate-only
 sudo meson install -C build-keyd --no-rebuild
-```
-
-Create the service account and load the virtual keyboard module.
-
-```sh
-sudo systemd-sysusers linda-keyd.conf
-sudo modprobe uinput
-```
-
-On systems with enforcing SELinux, also install the policy module and restore the labels on the installed policy and service files.
-
-```sh
-sudo semodule -i /usr/share/selinux/packages/linda-keyd.cil
-sudo restorecon -v /usr/share/polkit-1/actions/io.github.mudb0y.linda.keyd.policy /usr/lib/systemd/system/linda-keyd.service
-```
-
-Reload polkit and systemd, then enable and [check the service](#check-the-service).
-
-```sh
-sudo systemctl try-restart polkit
-sudo systemctl daemon-reload
 sudo systemctl enable --now linda-keyd
 systemctl is-active linda-keyd
 ```
 
-For later updates, run `git pull --ff-only` in the checkout, repeat the compile and install commands and run `sudo systemctl restart linda-keyd`.
+The optional `configure_system` setting creates the service account,
+loads uinput when needed, installs the SELinux policy on SELinux systems,
+restores security contexts, and refreshes systemd and polkit.
+
+Automatic configuration does not enable, start, or restart the keyboard
+helper. Administrators retain control over service activation.
+
+The validation command checks for conflicting system integration files
+before installation. Resolve reported conflicts before proceeding.
+The installation hook repeats these checks but does not remove files
+belonging to another installation.
+
+Automatic system configuration requires the standard `/usr` prefix and
+`share` data directory. It is disabled by default and skipped during
+staged installations using `DESTDIR`. Distribution packages continue
+to use their own installation hooks.
+
+For later updates, run `git pull --ff-only`, repeat compilation,
+validation and installation, then restart the keyboard helper when
+it is safe to interrupt keyboard capture:
+
+```sh
+sudo systemctl try-restart linda-keyd
+```
+
+Keep an alternative means of accessibility available when restarting
+the keyboard helper.
 
 ## Restrict access to a group
 

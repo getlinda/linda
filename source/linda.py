@@ -240,7 +240,7 @@ def main() -> NoReturn:
 		for _attempt in range(120):
 			if displayEnv := displayServer.sddmDisplayEnvironment():
 				os.environ.update(displayEnv, XDG_SESSION_CLASS="greeter")
-				sys.argv[1:] = ["--secure", "--disable-addons"]
+				sys.argv[1:] = ["--secure"]
 				break
 			time.sleep(0.25)
 		else:
@@ -428,6 +428,14 @@ def main() -> NoReturn:
 			appArgs.configPath = greeterDir
 			if isTemp:
 				tempGreeterConfigDir = greeterDir
+	if session.isGreeter():
+		from linuxPlatform.loginScreen import canLoadGreeterAddons
+
+		appArgs.disableAddons = (
+			appArgs.disableAddons
+			or not appArgs.secure
+			or not canLoadGreeterAddons(appArgs.configPath or "")
+		)
 	# Also only once the locks are held, as the copy being replaced could still have been writing the
 	# add-on store's cache. Secure mode writes nothing, and a directory given with -c keeps its caches.
 	if not appArgs.secure and xdg.isDefaultConfigDir(appArgs.configPath or xdg.userConfigDir()):

@@ -1158,7 +1158,7 @@ def test_loginCopyDialogPassesSelectionAndAnnouncesProgress(tmp_path):
 		app = wx.App()
 		parent = wx.Frame(None)
 		result = []
-		config.setSystemConfigToCurrentConfig = lambda groups: result.append(list(groups))
+		config.setSystemConfigToCurrentConfig = lambda groups, *, addonsToCopy=(): result.append(list(groups))
 		ui.message = lambda message: result.append(message)
 		gui.messageBox = lambda message, *a, **kw: result.append(message)
 		def choose():

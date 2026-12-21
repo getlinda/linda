@@ -901,6 +901,16 @@ class GeneralSettingsPanel(SettingsPanel):
 			self.startOnLogonScreenCheckBox.Disable()
 		settingsSizerHelper.addItem(self.startOnLogonScreenCheckBox)
 
+		from linuxPlatform import loginScreen
+
+		self.refreshSignInButton = wx.Button(
+			self,
+			label=_("Refresh sign-in configuration (requires administrator privileges)"),
+		)
+		self.refreshSignInButton.Enable(not globalVars.appArgs.secure and loginScreen.needsRefresh())
+		self.refreshSignInButton.Bind(wx.EVT_BUTTON, self.onRefreshSignIn)
+		settingsSizerHelper.addItem(self.refreshSignInButton)
+
 		self.copySettingsButton = wx.Button(
 			self,
 			label=_(
@@ -914,6 +924,51 @@ class GeneralSettingsPanel(SettingsPanel):
 		if globalVars.appArgs.secure:
 			self.copySettingsButton.Disable()
 		settingsSizerHelper.addItem(self.copySettingsButton)
+
+	def onRefreshSignIn(self, evt):
+		import systemUtils
+		from linuxPlatform import loginScreen
+
+		if globalVars.appArgs.secure or not loginScreen.needsRefresh():
+			return
+		answer = gui.messageBox(
+			_(
+				"Update the existing sign-in configuration? "
+				"This allows administrator-approved copied add-ons to run during sign-in. "
+				"Your copied settings and add-on selection will not change."
+			),
+			_("Refresh sign-in configuration"),
+			style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+			parent=self,
+		)
+		if answer != wx.YES:
+			return
+		try:
+			systemUtils.ExecAndPump(loginScreen.refresh)
+		except (OSError, RuntimeError) as e:
+			gui.messageBox(
+				str(e),
+				_("Error refreshing sign-in configuration"),
+				style=wx.OK | wx.ICON_ERROR,
+				parent=self,
+			)
+			return
+		pending = loginScreen.needsRefresh()
+		self.refreshSignInButton.Enable(pending)
+		self.startOnLogonScreenCheckBox.SetValue(config.getStartOnLogonScreen())
+		if pending:
+			message = _("The sign-in configuration still needs refreshing.")
+		else:
+			message = _(
+				"Sign-in configuration refreshed. Save your work and restart "
+				"the computer before testing the login screen."
+			)
+		gui.messageBox(
+			message,
+			_("Refresh sign-in configuration"),
+			style=wx.OK | wx.ICON_INFORMATION,
+			parent=self,
+		)
 
 	def onCopySettings(self, evt):
 		import systemUtils
@@ -933,7 +988,7 @@ class GeneralSettingsPanel(SettingsPanel):
 					dialog,
 					label=_(
 						"Choose saved settings to use during sign-in. This replaces the previous copy.\n"
-						"Other users can read the copied settings. Add-ons and Remote Access are excluded.",
+						"Other users can read the copied settings. You can select add-ons next. Remote Access is excluded.",
 					),
 				),
 				flag=wx.ALL,
@@ -947,9 +1002,6 @@ class GeneralSettingsPanel(SettingsPanel):
 			buttons = dialog.CreateButtonSizer(wx.OK | wx.CANCEL)
 			proceed = dialog.FindWindowById(wx.ID_OK, dialog)
 			proceed.SetLabel(_("&Continue"))
-			dialog.Bind(
-				wx.EVT_CHECKBOX, lambda evt: proceed.Enable(any(b.IsChecked() for b in boxes.values()))
-			)
 			layout.Add(buttons, flag=wx.EXPAND | wx.ALL, border=10)
 			dialog.SetSizerAndFit(layout)
 			dialog.CenterOnParent()
@@ -957,13 +1009,22 @@ class GeneralSettingsPanel(SettingsPanel):
 			if dialog.ShowModal() != wx.ID_OK:
 				return
 			groups = tuple(key for key, box in boxes.items() if box.IsChecked())
+		from .addonStoreGui.controls.messageDialogs import _getAddonsToCopy
+
+		addonsToCopy = _getAddonsToCopy(self.GetTopLevelParent())
+		if addonsToCopy is None:
+			return
 		progress = gui.IndeterminateProgressDialog(
 			self, _("Copy Settings"), _("Copying settings for sign-in…")
 		)
 		try:
 			try:
 				ui.message(_("Copying settings for sign-in…"))
-				systemUtils.ExecAndPump(config.setSystemConfigToCurrentConfig, groups)
+				systemUtils.ExecAndPump(
+					config.setSystemConfigToCurrentConfig,
+					groups,
+					addonsToCopy=tuple(addonsToCopy),
+				)
 			finally:
 				progress.done()
 		except (OSError, PermissionError, RuntimeError) as e:

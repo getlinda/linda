@@ -63,13 +63,62 @@ def _trustedPath(path: Path, *, root: Path = Path("/"), owner: int = 0) -> bool:
 					target = target.relative_to(root)
 					current = root
 				pending.extend(reversed(target.parts))
-			elif info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-				# The Nix store is sticky. Only root can replace a root-owned store entry.
-				if current != root / "nix/store" or not info.st_mode & stat.S_ISVTX:
+			# The Nix store is sticky. Only root can replace a root-owned store entry.
+			elif info.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and (
+				current != root / "nix/store" or not info.st_mode & stat.S_ISVTX
+			):
+				return False
+		return True
+	except (OSError, ValueError):
+		return False
+
+
+def _protectedConfigTree(path: Path, *, owner: int = 0) -> bool:
+	"""Validate a read-only system configuration tree without following symlinks."""
+	try:
+		if not path.is_absolute() or ".." in path.parts:
+			return False
+		for parent in (*reversed(path.parents), path):
+			info = parent.lstat()
+			if (
+				not stat.S_ISDIR(info.st_mode)
+				or info.st_uid != owner
+				or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+			):
+				return False
+
+		def raiseWalkError(error):
+			raise error
+
+		for directory, dirs, files in os.walk(path, followlinks=False, onerror=raiseWalkError):
+			for name in dirs + files:
+				info = (Path(directory) / name).lstat()
+				if info.st_uid != owner:
+					return False
+				if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+					return False
+				if name in dirs:
+					if not stat.S_ISDIR(info.st_mode):
+						return False
+				elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
 					return False
 		return True
 	except (OSError, ValueError):
 		return False
+
+
+def canLoadGreeterAddons(configDir: str) -> bool:
+	"""Allow approved add-ons only in a protected, non-root greeter session."""
+	from linuxPlatform import session, xdg
+
+	if os.getuid() == 0 or os.geteuid() == 0 or not session.isGreeter():
+		return False
+	path = Path(configDir)
+	if path != Path(xdg.systemConfigDir()):
+		return False
+	if not _protectedConfigTree(path):
+		return False
+	return (path / "addons").is_dir()
 
 
 def _readerCommand(root: str) -> str:
@@ -128,7 +177,9 @@ def detectDisplayManagers(root: str = "/") -> list[str]:
 	if os.path.isdir(_rootPath(root, "etc/sddm.conf.d")) or os.path.isfile(_rootPath(root, "etc/sddm.conf")):
 		_add("sddm")
 
-	if os.path.isdir(_rootPath(root, "etc/plasmalogin")) or os.path.isfile(_rootPath(root, "etc/plasmalogin.conf")):
+	if os.path.isdir(_rootPath(root, "etc/plasmalogin")) or os.path.isfile(
+		_rootPath(root, "etc/plasmalogin.conf")
+	):
 		_add("plasmalogin")
 
 	return detected
@@ -163,14 +214,14 @@ def _serviceFiles(dm: str, root: str) -> dict[Path, str]:
 	target = _serviceTarget(dm)
 	if dm == "gdm":
 		conditions = "ConditionUser=|gdm\nConditionUser=|Debian-gdm\nConditionUser=|gdm-greeter"
-		args = "--secure --disable-addons"
+		args = "--secure"
 	elif dm == "plasmalogin":
 		conditions = (
 			"ConditionUser=plasmalogin\n"
 			"After=plasma-login-kwin_wayland.service\n"
 			"BindsTo=plasma-login-kwin_wayland.service plasma-login.service"
 		)
-		args = "--secure --disable-addons"
+		args = "--secure"
 	else:
 		conditions = "ConditionUser=sddm"
 		args = "--sddm-greeter"
@@ -203,11 +254,88 @@ def isEnabled(root: str = "/") -> bool:
 	if not dms:
 		return False
 	for dm in dms:
+		if _needsRefresh(dm, root):
+			return True
 		if dm == "lightdm" and _isLightdmEnabled(root):
 			return True
 		if dm in ("gdm", "sddm", "plasmalogin") and _serviceEnabled(dm, root):
 			return True
 	return False
+
+
+def _legacyConfiguration(dm: str, root: str) -> dict[Path, str]:
+	"""Recognize the generated configuration used before selective add-on support."""
+	if dm == "lightdm":
+		command = _readerCommand(root)
+		return {
+			Path(root, _LIGHTDM_CONF_DROPIN): f"[Seat:*]\ngreeter-wrapper=/{_GREETER_WRAPPER}\n",
+			Path(root, _GREETER_WRAPPER): _lightdmWrapper(command).replace(
+				f"{command} --secure </dev/null",
+				f"{command} --secure --disable-addons </dev/null",
+			),
+		}
+	files = _serviceFiles(dm, root)
+	if dm != "sddm":
+		unit = Path(root, f"etc/systemd/user/linda-{dm}.service")
+		files[unit] = files[unit].replace(" --secure\n", " --secure --disable-addons\n")
+	return files
+
+
+def _matchesConfiguration(files: dict[Path, str]) -> bool:
+	try:
+		return all(
+			not path.is_symlink() and path.read_text(encoding="utf-8") == content
+			for path, content in files.items()
+		)
+	except (OSError, UnicodeError):
+		return False
+
+
+def _needsRefresh(dm: str, root: str) -> bool:
+	"""Recognize an enabled but outdated generated configuration."""
+	if dm == "sddm":
+		return False
+	try:
+		if dm == "lightdm":
+			if _isLightdmEnabled(root):
+				return False
+		elif _serviceEnabled(dm, root):
+			return False
+		return _matchesConfiguration(_legacyConfiguration(dm, root))
+	except OSError:
+		return False
+
+
+def needsRefresh(root: str = "/") -> bool:
+	"""Whether a detected greeter has a recognized older configuration."""
+	return any(_needsRefresh(dm, root) for dm in detectDisplayManagers(root))
+
+
+def _refreshLocal(root: str = "/") -> None:
+	"""Refresh recognized older registrations without enabling disabled greeters."""
+	if root == "/":
+		_checkInstalledRuntime()
+	for dm in detectDisplayManagers(root):
+		if not _needsRefresh(dm, root):
+			continue
+		if dm == "lightdm":
+			command = _readerCommand(root)
+			_writeFile(
+				_rootPath(root, _GREETER_WRAPPER),
+				_lightdmWrapper(command),
+				mode=0o755,
+			)
+		else:
+			path = Path(root, f"etc/systemd/user/linda-{dm}.service")
+			_writeFile(str(path), _serviceFiles(dm, root)[path])
+
+
+def refresh(root: str = "/") -> None:
+	"""Refresh an existing generated sign-in configuration with authorization."""
+	if root != "/" or os.geteuid() == 0:
+		_refreshLocal(root)
+	else:
+		_runElevated(["refresh"])
 
 
 def _writeFile(path: str, content: str, mode: int = 0o644) -> None:
@@ -253,7 +381,7 @@ fi
 		+ f"""export XDG_SESSION_CLASS=greeter
 unset NO_AT_BRIDGE
 if [ -x {command} ]; then
-    {command} --secure --disable-addons </dev/null &
+    {command} --secure </dev/null &
     reader=$!
     export LINDA_GREETER_PID=$reader
     export PATH="/etc/linda/greeter-bin:$PATH"
@@ -333,7 +461,9 @@ def _applyLocalEnabled(enable: bool, root: str = "/") -> None:
 		_checkInstalledRuntime()
 	dms = detectDisplayManagers(root)
 	if not dms:
-		raise LoginScreenError("No supported display manager (LightDM, GDM, SDDM, or Plasma Login Manager) was detected.")
+		raise LoginScreenError(
+			"No supported display manager (LightDM, GDM, SDDM, or Plasma Login Manager) was detected."
+		)
 	for dm in dms:
 		if dm == "lightdm":
 			_configureLightdm(enable, root)
@@ -398,15 +528,161 @@ def _copySettingsFile(
 		destination.chmod(0o644)
 
 
+def _copyAddonTree(sourceFd: int, destination: Path, owner: int) -> None:
+	"""Copy an approved add-on without following links or preserving privileges."""
+	if os.fstat(sourceFd).st_uid != owner:
+		raise PermissionError("Add-on directories must belong to the requesting user.")
+	destination.mkdir(mode=0o755)
+	destination.chmod(0o755)
+	for name in sorted(os.listdir(sourceFd)):
+		info = os.stat(name, dir_fd=sourceFd, follow_symlinks=False)
+		if info.st_uid != owner:
+			raise PermissionError("Add-on files must belong to the requesting user.")
+		if stat.S_ISDIR(info.st_mode):
+			if name == "__pycache__":
+				continue
+			fd = os.open(
+				name,
+				os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+				dir_fd=sourceFd,
+			)
+			try:
+				_copyAddonTree(fd, destination / name, owner)
+			finally:
+				os.close(fd)
+		elif stat.S_ISREG(info.st_mode):
+			fd = os.open(
+				name,
+				os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+				dir_fd=sourceFd,
+			)
+			with os.fdopen(fd, "rb") as source:
+				info = os.fstat(fd)
+				if info.st_uid != owner or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+					raise PermissionError("Unsafe add-on file.")
+				if name.endswith((".pyc", ".pyo")):
+					continue
+				target = destination / name
+				with target.open("xb") as output:
+					shutil.copyfileobj(source, output)
+				target.chmod(0o755 if info.st_mode & stat.S_IXUSR else 0o644)
+		else:
+			raise PermissionError("Links and special files are not permitted in copied add-ons.")
+
+
+def _copySelectedAddons(
+	configFd: int,
+	stage: Path,
+	owner: int,
+	addonsToCopy: tuple[str, ...],
+) -> None:
+	"""Stage only explicitly selected, fully installed add-on directories."""
+	if not addonsToCopy:
+		return
+	selected = set()
+	for name in addonsToCopy:
+		if (
+			not name
+			or name in (".", "..")
+			or "/" in name
+			or chr(92) in name
+			or name.startswith(".")
+			or name.casefold().endswith((".pendinginstall", ".delete"))
+			or name.casefold() in selected
+		):
+			raise LoginScreenError("Invalid or duplicate add-on selection.")
+		selected.add(name.casefold())
+	addonsFd = os.open(
+		"addons",
+		os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+		dir_fd=configFd,
+	)
+	try:
+		if os.fstat(addonsFd).st_uid != owner:
+			raise PermissionError("Add-ons must belong to the requesting user.")
+		destination = stage / "addons"
+		destination.mkdir(mode=0o755)
+		destination.chmod(0o755)
+		for name in addonsToCopy:
+			fd = os.open(
+				name,
+				os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+				dir_fd=addonsFd,
+			)
+			try:
+				target = destination / name
+				_copyAddonTree(fd, target, owner)
+				if not (target / "manifest.ini").is_file():
+					raise LoginScreenError("Selected add-on has no manifest.")
+			finally:
+				os.close(fd)
+	finally:
+		os.close(addonsFd)
+
+
+def _copySelectedAddonState(
+	configFd: int,
+	stage: Path,
+	owner: int,
+	addonsToCopy: tuple[str, ...],
+) -> None:
+	"""Generate fresh JSON state containing only approved compatibility overrides."""
+	import json
+
+	if not addonsToCopy:
+		return
+	try:
+		fd = os.open(
+			"addonsState.json",
+			os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+			dir_fd=configFd,
+		)
+	except FileNotFoundError:
+		return
+	with os.fdopen(fd, "rb") as source:
+		info = os.fstat(fd)
+		if info.st_uid != owner or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+			raise PermissionError("Unsafe add-on state file.")
+		data = source.read(1024 * 1024 + 1)
+	if len(data) > 1024 * 1024:
+		raise LoginScreenError("Add-on state file is too large.")
+	try:
+		state = json.loads(data)
+	except (ValueError, UnicodeError) as error:
+		raise LoginScreenError("Invalid add-on state file.") from error
+	if not isinstance(state, dict):
+		raise LoginScreenError("Invalid add-on state file.")
+	key = "overrideCompatibility"
+	overrides = state.get(key, [])
+	version = state.get("backCompatToAPIVersion", [2023, 1, 0])
+	if (
+		not isinstance(overrides, list)
+		or not all(isinstance(name, str) for name in overrides)
+		or not isinstance(version, list)
+		or len(version) != 3
+		or not all(type(number) is int and number >= 0 for number in version)
+	):
+		raise LoginScreenError("Invalid add-on compatibility state.")
+	selected = {name.casefold() for name in addonsToCopy}
+	result = {
+		key: sorted({name.casefold() for name in overrides} & selected),
+		"backCompatToAPIVersion": version,
+	}
+	target = stage / "addonsState.json"
+	target.write_text(json.dumps(result), encoding="utf-8")
+	target.chmod(0o644)
+
+
 def copySystemConfig(
 	fromPath: str,
 	toPath: str | None = None,
 	*,
 	expectedOwnerUid: int | None = None,
 	groups: tuple[str, ...] = COPY_GROUPS,
+	addonsToCopy: tuple[str, ...] = (),
 ) -> None:
 	"""Publish only the selected saved settings, restoring the previous copy on failure."""
-	if not groups or set(groups).difference(COPY_GROUPS):
+	if set(groups).difference(COPY_GROUPS):
 		raise LoginScreenError("Select valid settings to copy.")
 	if not os.path.isabs(fromPath) or os.path.islink(fromPath) or not os.path.isdir(fromPath):
 		raise LoginScreenError("Select an absolute configuration directory without a symlink.")
@@ -427,6 +703,8 @@ def copySystemConfig(
 				raise PermissionError("Settings must belong to the requesting user.")
 			relative = Path(folder).relative_to(fromPath)
 			if not relative.parts:
+				_copySelectedAddons(dirFd, stage, owner, addonsToCopy)
+				_copySelectedAddonState(dirFd, stage, owner, addonsToCopy)
 				dirs[:] = [
 					d
 					for d in dirs
@@ -460,7 +738,12 @@ def copySystemConfig(
 			raise
 
 
-def copyCurrentConfigToSystem(fromPath: str | None = None, *, groups: tuple[str, ...] = COPY_GROUPS) -> None:
+def copyCurrentConfigToSystem(
+	fromPath: str | None = None,
+	*,
+	groups: tuple[str, ...] = COPY_GROUPS,
+	addonsToCopy: tuple[str, ...] = (),
+) -> None:
 	"""Copy the current user's saved settings to the login screen."""
 	import NVDAState
 
@@ -468,13 +751,23 @@ def copyCurrentConfigToSystem(fromPath: str | None = None, *, groups: tuple[str,
 
 	src = fromPath or NVDAState.WritePaths.configDir or xdg.userConfigDir()
 	if os.geteuid() == 0:
-		copySystemConfig(src, groups=groups)
+		copySystemConfig(src, groups=groups, addonsToCopy=addonsToCopy)
 		return
-	_runElevated(["copy", src, *groups])
+	_runElevated(["copy", src, *groups, "--addons", *addonsToCopy])
+
+
+def _parseCopySelection(arguments: list[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+	"""Separate settings groups from explicitly selected add-on IDs."""
+	if "--addons" not in arguments:
+		return tuple(arguments) or COPY_GROUPS, ()
+	if arguments.count("--addons") != 1:
+		raise LoginScreenError("Invalid add-on selection.")
+	index = arguments.index("--addons")
+	return tuple(arguments[:index]), tuple(arguments[index + 1 :])
 
 
 def main(arguments: list[str]) -> int:
-	"""Entry point for ``linda --apply-login-screen <enable|disable|copy <dir>>``."""
+	"""Entry point for ``linda --apply-login-screen <enable|disable|refresh|copy <dir>>``."""
 	if not arguments:
 		print("linda: missing --apply-login-screen action", file=sys.stderr)
 		return 2
@@ -484,11 +777,17 @@ def main(arguments: list[str]) -> int:
 			_applyLocalEnabled(True)
 		elif action == "disable" and len(arguments) == 1:
 			_applyLocalEnabled(False)
+		elif action == "refresh" and len(arguments) == 1:
+			_refreshLocal()
 		elif action == "copy" and len(arguments) >= 2:
+			groups, addonsToCopy = _parseCopySelection(arguments[2:])
 			pkexecUid = os.environ.get("PKEXEC_UID")
 			expectedUid = int(pkexecUid) if pkexecUid and pkexecUid.isdigit() else None
 			copySystemConfig(
-				arguments[1], expectedOwnerUid=expectedUid, groups=tuple(arguments[2:]) or COPY_GROUPS
+				arguments[1],
+				expectedOwnerUid=expectedUid,
+				groups=groups,
+				addonsToCopy=addonsToCopy,
 			)
 		else:
 			print(f"linda: invalid --apply-login-screen arguments: {arguments}", file=sys.stderr)

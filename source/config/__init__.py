@@ -235,11 +235,15 @@ def setStartOnLogonScreen(enable: bool) -> bool:
 	return enable and "lightdm" in loginScreen.detectDisplayManagers()
 
 
-def setSystemConfigToCurrentConfig(groups: tuple[str, ...]) -> None:
+def setSystemConfigToCurrentConfig(
+	groups: tuple[str, ...],
+	*,
+	addonsToCopy: tuple[str, ...] = (),
+) -> None:
 	"""Replace the system-wide login screen configuration with safe files from the current config."""
 	from linuxPlatform import loginScreen
 
-	loginScreen.copyCurrentConfigToSystem(groups=groups)
+	loginScreen.copyCurrentConfigToSystem(groups=groups, addonsToCopy=addonsToCopy)
 
 
 def _transformSpec(spec: ConfigObj):

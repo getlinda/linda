@@ -49,7 +49,7 @@ def test_detectAndConfigureLightdmGtk(tmp_path: Path) -> None:
 		timeout=5,
 	)
 	assert (tmp_path / "started").read_text().strip() == (
-		"greeter --secure --disable-addons " + os.environ["DBUS_SESSION_BUS_ADDRESS"]
+		"greeter --secure " + os.environ["DBUS_SESSION_BUS_ADDRESS"]
 	)
 	loginScreen.setEnabled(False, root=str(tmp_path))
 	assert not loginScreen.isEnabled(str(tmp_path))
@@ -103,7 +103,7 @@ def test_detectAndConfigureGdm(tmp_path: Path) -> None:
 	assert loginScreen.isEnabled(str(tmp_path))
 	assert not legacy.exists()
 	unit = tmp_path / "etc/systemd/user/linda-gdm.service"
-	assert "ExecStart=/usr/local/bin/linda --secure --disable-addons" in unit.read_text()
+	assert "ExecStart=/usr/local/bin/linda --secure" in unit.read_text()
 	assert "ConditionUser=|Debian-gdm" in unit.read_text()
 	loginScreen.setEnabled(False, root=str(tmp_path))
 	assert not loginScreen.isEnabled(str(tmp_path))
@@ -316,18 +316,14 @@ def test_detectAndConfigurePlasmaLogin(tmp_path: Path) -> None:
 	assert loginScreen.isEnabled(root)
 
 	unit = tmp_path / "etc/systemd/user/linda-plasmalogin.service"
-	dropin = (
-		tmp_path
-		/ "etc/systemd/user/plasma-login-wayland.target.d"
-		/ "50-linda-plasmalogin.service.conf"
-	)
+	dropin = tmp_path / "etc/systemd/user/plasma-login-wayland.target.d" / "50-linda-plasmalogin.service.conf"
 	content = unit.read_text()
 	assert "ConditionUser=plasmalogin" in content
 	assert "PartOf=plasma-login-wayland.target" in content
 	assert "After=plasma-login-kwin_wayland.service" in content
 	assert "BindsTo=plasma-login-kwin_wayland.service plasma-login.service" in content
 	assert "Environment=XDG_SESSION_CLASS=greeter" in content
-	assert "ExecStart=/usr/local/bin/linda --secure --disable-addons" in content
+	assert "ExecStart=/usr/local/bin/linda --secure" in content
 	assert dropin.read_text() == "[Unit]\nWants=linda-plasmalogin.service\n"
 	assert not (tmp_path / "etc/sddm.conf.d/50-linda-a11y.conf").exists()
 	assert not (tmp_path / "etc/systemd/user/linda-gdm.service").exists()
@@ -343,3 +339,289 @@ def test_detectPlasmaLoginFromConfiguration(tmp_path: Path) -> None:
 	config.parent.mkdir()
 	config.write_text("[General]\n")
 	assert loginScreen.detectDisplayManagers(str(tmp_path)) == ["plasmalogin"]
+
+
+def test_copySelectedAddonsAndRemoveDeselected(tmp_path):
+	src = tmp_path / "settings"
+	dest = tmp_path / "systemConfig"
+	for name in ("selected", "unselected"):
+		addon = src / "addons" / name
+		(addon / "synthDrivers").mkdir(parents=True)
+		(addon / "manifest.ini").write_text(f"name = {name}\n")
+		(addon / "synthDrivers" / "driver.py").write_text("# test driver\n")
+	(src / "nvda.ini").write_text("[speech]\nsynth = espeak\n")
+	loginScreen.copySystemConfig(
+		str(src),
+		str(dest),
+		addonsToCopy=("selected",),
+	)
+	assert (dest / "addons/selected/synthDrivers/driver.py").is_file()
+	assert not (dest / "addons/unselected").exists()
+	loginScreen.copySystemConfig(str(src), str(dest))
+	assert not (dest / "addons").exists()
+
+
+@pytest.mark.parametrize("unsafeType", ["symlink", "hardlink", "fifo"])
+def test_refuseUnsafeAddonFiles(tmp_path, unsafeType):
+	src = tmp_path / "settings"
+	dest = tmp_path / "systemConfig"
+	addon = src / "addons" / "selected"
+	addon.mkdir(parents=True)
+	addon.joinpath("manifest.ini").write_text("name = selected\n")
+	(src / "nvda.ini").write_text("[speech]\nsynth = espeak\n")
+	loginScreen.copySystemConfig(str(src), str(dest))
+	saved = (dest / "nvda.ini").read_bytes()
+	unsafe = addon / "unsafe"
+	if unsafeType == "symlink":
+		unsafe.symlink_to(src / "nvda.ini")
+	elif unsafeType == "hardlink":
+		os.link(src / "nvda.ini", unsafe)
+	else:
+		os.mkfifo(unsafe)
+	with pytest.raises(PermissionError):
+		loginScreen.copySystemConfig(
+			str(src),
+			str(dest),
+			addonsToCopy=("selected",),
+		)
+	assert (dest / "nvda.ini").read_bytes() == saved
+	assert not (dest / "addons").exists()
+
+
+@pytest.mark.parametrize(
+	"selection",
+	[("../outside",), (".",), ("test.pendingInstall",), ("test", "TEST")],
+)
+def test_refuseInvalidAddonSelection(tmp_path, selection):
+	src = tmp_path / "settings"
+	src.mkdir()
+	(src / "nvda.ini").write_text("[speech]\nsynth = espeak\n")
+	with pytest.raises(loginScreen.LoginScreenError):
+		loginScreen.copySystemConfig(
+			str(src),
+			str(tmp_path / "systemConfig"),
+			addonsToCopy=selection,
+		)
+
+
+def test_copySelectedAddonCompatibilityState(tmp_path):
+	import json
+
+	src = tmp_path / "settings"
+	dest = tmp_path / "systemConfig"
+	addon = src / "addons" / "selected"
+	addon.mkdir(parents=True)
+	(addon / "manifest.ini").write_text("name = selected\\n")
+	(src / "nvda.ini").write_text("[speech]\\nsynth = espeak\\n")
+	key = "overrideCompatibility"
+	state = {
+		key: ["SELECTED", "unselected"],
+		"backCompatToAPIVersion": [2026, 1, 0],
+		"pendingInstalls": ["unselected"],
+		"disabledAddons": ["selected"],
+	}
+	(src / "addonsState.json").write_text(json.dumps(state))
+	loginScreen.copySystemConfig(
+		str(src),
+		str(dest),
+		addonsToCopy=("selected",),
+	)
+	result = json.loads((dest / "addonsState.json").read_text())
+	assert result == {
+		key: ["selected"],
+		"backCompatToAPIVersion": [2026, 1, 0],
+	}
+	loginScreen.copySystemConfig(str(src), str(dest))
+	assert not (dest / "addonsState.json").exists()
+
+
+def test_parseCopySelection():
+	assert loginScreen._parseCopySelection([]) == (
+		loginScreen.COPY_GROUPS,
+		(),
+	)
+	assert loginScreen._parseCopySelection(["speech"]) == (
+		("speech",),
+		(),
+	)
+	assert loginScreen._parseCopySelection(
+		["speech", "--addons", "reloqC"],
+	) == (("speech",), ("reloqC",))
+	assert loginScreen._parseCopySelection(
+		["--addons", "reloqC"],
+	) == ((), ("reloqC",))
+	assert loginScreen._parseCopySelection(
+		["speech", "--addons"],
+	) == (("speech",), ())
+	with pytest.raises(loginScreen.LoginScreenError):
+		loginScreen._parseCopySelection(["--addons", "--addons"])
+
+
+def test_copyAddonsWithoutSettingsGroups(tmp_path):
+	src = tmp_path / "settings"
+	dest = tmp_path / "systemConfig"
+	addon = src / "addons" / "selected"
+	addon.mkdir(parents=True)
+	(addon / "manifest.ini").write_text("name = selected\n")
+	(src / "nvda.ini").write_text("[speech]\nsynth = espeak\n")
+	loginScreen.copySystemConfig(
+		str(src),
+		str(dest),
+		groups=(),
+		addonsToCopy=("selected",),
+	)
+	assert (dest / "addons/selected/manifest.ini").is_file()
+	assert "[speech]" not in (dest / "nvda.ini").read_text()
+
+
+@pytest.mark.parametrize(
+	"unsafe",
+	["writable", "symlink", "hardlink", "fifo", "directory"],
+)
+def test_refuseUnprotectedGreeterConfig(tmp_path, monkeypatch, unsafe):
+	import os
+	from pathlib import Path
+
+	# pytest temporary directories live beneath /tmp, which is writable.
+	# Substitute only ancestor metadata to test the tree independently.
+	config = tmp_path / "systemConfig"
+	addon = config / "addons" / "selected"
+	addon.mkdir(parents=True)
+	manifest = addon / "manifest.ini"
+	manifest.write_text("name = selected\n")
+	owner = os.getuid()
+	originalLstat = Path.lstat
+	ancestors = set(config.parents)
+
+	def fakeLstat(self):
+		info = originalLstat(self)
+		if self in ancestors:
+			values = list(info)
+			values[0] = 0o40755
+			values[4] = owner
+			return os.stat_result(values)
+		return info
+
+	monkeypatch.setattr(Path, "lstat", fakeLstat)
+	assert loginScreen._protectedConfigTree(config, owner=owner)
+
+	if unsafe == "writable":
+		manifest.chmod(0o666)
+	elif unsafe == "symlink":
+		manifest.unlink()
+		manifest.symlink_to("/etc/passwd")
+	elif unsafe == "hardlink":
+		os.link(manifest, addon / "duplicate")
+	elif unsafe == "fifo":
+		os.mkfifo(addon / "pipe")
+	elif unsafe == "directory":
+		addon.chmod(0o777)
+
+	assert not loginScreen._protectedConfigTree(config, owner=owner)
+
+
+@pytest.mark.parametrize(
+	"uid,euid,greeter,protected,fallback,expected",
+	[
+		(941, 941, True, True, False, True),
+		(0, 0, True, True, False, False),
+		(941, 0, True, True, False, False),
+		(0, 941, True, True, False, False),
+		(941, 941, False, True, False, False),
+		(941, 941, True, False, False, False),
+		(941, 941, True, True, True, False),
+	],
+)
+def test_greeterAddonAuthorization(tmp_path, monkeypatch, uid, euid, greeter, protected, fallback, expected):
+	import sys
+	from types import ModuleType
+
+	platform = ModuleType("linuxPlatform")
+	session = ModuleType("linuxPlatform.session")
+	xdg = ModuleType("linuxPlatform.xdg")
+	session.isGreeter = lambda: greeter
+	xdg.systemConfigDir = lambda: str(config)
+	platform.session = session
+	platform.xdg = xdg
+
+	monkeypatch.setitem(sys.modules, "linuxPlatform", platform)
+	monkeypatch.setitem(sys.modules, "linuxPlatform.session", session)
+	monkeypatch.setitem(sys.modules, "linuxPlatform.xdg", xdg)
+
+	config = tmp_path / "systemConfig"
+	(config / "addons").mkdir(parents=True)
+
+	monkeypatch.setattr(loginScreen.os, "getuid", lambda: uid)
+	monkeypatch.setattr(loginScreen.os, "geteuid", lambda: euid)
+	monkeypatch.setattr(session, "isGreeter", lambda: greeter)
+	monkeypatch.setattr(xdg, "systemConfigDir", lambda: str(config))
+	monkeypatch.setattr(loginScreen, "_protectedConfigTree", lambda path: protected)
+
+	chosen = tmp_path / "fallback" if fallback else config
+	assert loginScreen.canLoadGreeterAddons(str(chosen)) is expected
+
+
+@pytest.mark.parametrize("dm", ["lightdm", "gdm", "plasmalogin"])
+def test_refreshLegacySignInConfiguration(tmp_path, dm):
+	root = str(tmp_path)
+	link = tmp_path / "etc/systemd/system/display-manager.service"
+	link.parent.mkdir(parents=True)
+	link.symlink_to(f"/usr/lib/systemd/system/{dm}.service")
+	installReader(tmp_path)
+
+	# Refreshing a disabled greeter must not enable it.
+	loginScreen.refresh(root)
+	assert not loginScreen.isEnabled(root)
+	assert not loginScreen.needsRefresh(root)
+
+	loginScreen.setEnabled(True, root=root)
+	assert loginScreen.isEnabled(root)
+	assert not loginScreen.needsRefresh(root)
+
+	if dm == "lightdm":
+		path = tmp_path / "etc/linda/greeter-wrapper"
+	else:
+		path = tmp_path / f"etc/systemd/user/linda-{dm}.service"
+
+	current = path.read_text()
+	legacy = current.replace(" --secure", " --secure --disable-addons")
+	assert legacy != current
+	path.write_text(legacy)
+
+	assert loginScreen.isEnabled(root)
+	assert loginScreen.needsRefresh(root)
+
+	# Refresh must preserve the copied configuration.
+	snapshot = tmp_path / "etc/linda/systemConfig/nvda.ini"
+	snapshot.parent.mkdir(parents=True, exist_ok=True)
+	snapshot.write_text("saved settings")
+
+	loginScreen.refresh(root)
+	assert path.read_text() == current
+	assert snapshot.read_text() == "saved settings"
+	assert loginScreen.isEnabled(root)
+	assert not loginScreen.needsRefresh(root)
+
+	# Repeated refreshes must be harmless.
+	loginScreen.refresh(root)
+	assert path.read_text() == current
+
+	# Never overwrite an administrator-customized registration.
+	custom = legacy + "\\n# Administrator customization\\n"
+	path.write_text(custom)
+	assert not loginScreen.needsRefresh(root)
+	loginScreen.refresh(root)
+	assert path.read_text() == custom
+
+
+def test_sddmDoesNotRequireAddonMigration(tmp_path):
+	root = str(tmp_path)
+	(tmp_path / "etc/sddm.conf.d").mkdir(parents=True)
+	installReader(tmp_path)
+	loginScreen.setEnabled(True, root=root)
+	assert loginScreen.isEnabled(root)
+	assert not loginScreen.needsRefresh(root)
+	unit = tmp_path / "etc/systemd/user/linda-sddm.service"
+	original = unit.read_text()
+	loginScreen.refresh(root)
+	assert unit.read_text() == original

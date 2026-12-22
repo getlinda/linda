@@ -19,6 +19,10 @@ static int g_patch_depth = 0;
 static HMODULE g_last_uia_mod = NULL;
 static volatile LONG g_self_pinned = 0;
 static volatile UINT g_msg_get_uia = 0;
+/* Set once the in-memory prologue patch is live, so the hooked functions stop
+ * forwarding to the original exports (which now jump straight back to us). */
+static volatile LONG g_notif_prologue_patched = 0;
+static volatile LONG g_listening_prologue_patched = 0;
 
 typedef LONG(NTAPI *pfn_LdrLockLoaderLock)(ULONG flags, ULONG *disposition, ULONG_PTR *cookie);
 typedef LONG(NTAPI *pfn_LdrUnlockLoaderLock)(ULONG flags, ULONG_PTR cookie);
@@ -92,6 +96,31 @@ static void reset_uia_orig_ptrs(void) {
 	g_orig_UiaRaiseStructureChangedEvent = NULL;
 	g_orig_UiaRaiseNotificationEvent = NULL;
 	g_orig_UiaClientsAreListening = NULL;
+	InterlockedExchange(&g_notif_prologue_patched, 0);
+	InterlockedExchange(&g_listening_prologue_patched, 0);
+}
+
+/* Overwrites the start of `target` with a jump to `to`, in memory.
+ * The Orca Wine Bridge technique: patching the export's prologue inside the
+ * mapped uiautomationcore.dll intercepts every caller, including callers that
+ * resolved the function before this hook loaded, or that bypass import tables
+ * and GetProcAddress entirely, without replacing the DLL and without any
+ * DllOverride. Re-writing the same jump bytes is idempotent, so patching again
+ * after a DLL reload at a different base is safe. */
+static BOOL redirect(void *target, void *to) {
+#ifdef _WIN64
+	unsigned char code[12] = {0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0}; /* mov rax, to; jmp rax */
+	*(void **)(code + 2) = to;
+#else
+	unsigned char code[5] = {0xE9}; /* jmp rel32 */
+	*(LONG *)(code + 1) = (LONG)((char *)to - ((char *)target + 5));
+#endif
+	DWORD old;
+	if (!VirtualProtect(target, sizeof code, PAGE_EXECUTE_READWRITE, &old)) return FALSE;
+	memcpy(target, code, sizeof code);
+	VirtualProtect(target, sizeof code, old, &old);
+	FlushInstructionCache(GetCurrentProcess(), target, sizeof code);
+	return TRUE;
 }
 
 static hook_tls_t *get_tls(void) {
@@ -400,7 +429,7 @@ static HRESULT WINAPI My_UiaRaiseNotificationEvent(
 			discard_local_lres(msg.provider_lres);
 		}
 	}
-	if (g_orig_UiaRaiseNotificationEvent &&
+	if (!g_notif_prologue_patched && g_orig_UiaRaiseNotificationEvent &&
 		GetModuleHandleW(L"uiautomationcore.dll") == g_last_uia_mod) {
 		return g_orig_UiaRaiseNotificationEvent(
 			pProvider, notificationKind, notificationProcessing, displayString, activityId
@@ -413,7 +442,7 @@ static BOOL WINAPI My_UiaClientsAreListening(void) {
 	if (get_sink_hwnd()) {
 		return TRUE;
 	}
-	if (g_orig_UiaClientsAreListening &&
+	if (!g_listening_prologue_patched && g_orig_UiaClientsAreListening &&
 		GetModuleHandleW(L"uiautomationcore.dll") == g_last_uia_mod) {
 		return g_orig_UiaClientsAreListening();
 	}
@@ -853,6 +882,19 @@ static void ensure_uia_patched(HMODULE extra_mod) {
 		if (!g_orig_UiaClientsAreListening) {
 			g_orig_UiaClientsAreListening =
 				(pfn_UiaClientsAreListening)(void *)gpa(uia_mod, "UiaClientsAreListening");
+		}
+		/* Prologue-patch the two notification exports in memory: programs raise
+		 * nothing unless UiaClientsAreListening answers, and notifications are the
+		 * messages programs address to the user directly. Import-table and
+		 * GetProcAddress hooks already cover most callers; this makes the
+		 * interception complete for everyone else. */
+		if (g_orig_UiaRaiseNotificationEvent &&
+			redirect((void *)g_orig_UiaRaiseNotificationEvent, (void *)My_UiaRaiseNotificationEvent)) {
+			InterlockedExchange(&g_notif_prologue_patched, 1);
+		}
+		if (g_orig_UiaClientsAreListening &&
+			redirect((void *)g_orig_UiaClientsAreListening, (void *)My_UiaClientsAreListening)) {
+			InterlockedExchange(&g_listening_prologue_patched, 1);
 		}
 	}
 

@@ -3707,41 +3707,48 @@ def test_wineNativeAtspiAndOwnGuiSwitching(
 	wineRig.finishClean()
 
 
-def test_notificationDeliveryChecksForegroundAndProcessing(tmp_path: Path) -> None:
+def test_notificationDeliveryIsDirect(tmp_path: Path) -> None:
 	done = harness.runChild(
 		tmp_path,
 		"""
 		from unittest import mock
-		import eventHandler
 		import speech
 		import ui
-		from speech import sayAll
-		from NVDAObjects.Wine import WineObject
-		from linuxPlatform.wine import arbitrator, manager
+		from linuxPlatform.wine import manager
 
-		obj = object.__new__(WineObject)
-		obj.sessionId = 41
-		obj._snapshot = {"winPid": 45}
+		announce = manager._announceUiaNotification
 		with (
-			mock.patch.object(arbitrator, "isWineForeground", return_value=True),
-			mock.patch.object(manager, "isForegroundProcessOrWindow", return_value=False) as foreground,
 			mock.patch.object(ui, "message") as present,
 			mock.patch.object(speech, "cancelSpeech") as cancel,
-			mock.patch.object(sayAll, "SayAllHandler") as reading,
 		):
-			reading.isRunning.return_value = False
-			obj.event_UIA_notification(4, 1, "Background")
-			foreground.return_value = True
-			obj.event_UIA_notification(4, 3, " ")
-			present.assert_not_called()
+			# Notifications are user-directed messages: like the NVDA controller
+			# client and the Orca Wine Bridge, they are announced whatever process
+			# raised them, with no foreground or application filtering.
+			announce({"winPid": 77, "liveText": "Background message", "notificationProcessing": 2})
+			present.assert_called_once_with("Background message")
 			cancel.assert_not_called()
-			obj.event_UIA_notification(4, 3, "Ready")
+
+			present.reset_mock()
+			announce({"winPid": 77, "liveText": "Ready", "notificationProcessing": 3})
 			cancel.assert_called_once()
-			present.assert_called_once_with("Ready", speechPriority=None)
-			reading.isRunning.return_value = True
-			obj.event_UIA_notification(4, 1, "Turn left")
-			present.assert_called_with("Turn left", speechPriority=speech.priorities.Spri.NOW)
+			present.assert_called_once_with("Ready")
+
+			present.reset_mock()
+			cancel.reset_mock()
+			# An empty display string only cancels speech for the most recent
+			# processing values.
+			announce({"winPid": 77, "liveText": "  ", "notificationProcessing": 1})
 			cancel.assert_called_once()
+			present.assert_not_called()
+
+			cancel.reset_mock()
+			announce({"winPid": 77, "notificationProcessing": 2})
+			cancel.assert_not_called()
+			present.assert_not_called()
+
+			announce(None)
+			cancel.assert_not_called()
+			present.assert_not_called()
 		result = True
 		""",
 		prepare="config",

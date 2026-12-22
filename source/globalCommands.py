@@ -298,6 +298,22 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:numpadDivide", "kb(laptop):NVDA+["),
 	)
 	def script_leftMouseClick(self, gesture):
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import pointerActions, portalRemoteDesktop
+
+			pointerActions.click(portalRemoteDesktop.BTN_LEFT)
+			return
+
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import pointerActions, portalRemoteDesktop
+
+			pointerActions.click(portalRemoteDesktop.BTN_LEFT)
+			return
+
 		# Translators: Reported when left mouse button is clicked.
 		ui.message(_("Left click"))
 		mouseHandler.executeMouseEvent(winUser.MOUSEEVENTF_LEFTDOWN, 0, 0)
@@ -310,6 +326,22 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:numpadMultiply", "kb(laptop):NVDA+]"),
 	)
 	def script_rightMouseClick(self, gesture):
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import pointerActions, portalRemoteDesktop
+
+			pointerActions.click(portalRemoteDesktop.BTN_RIGHT)
+			return
+
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import pointerActions, portalRemoteDesktop
+
+			pointerActions.click(portalRemoteDesktop.BTN_RIGHT)
+			return
+
 		# Translators: Reported when right mouse button is clicked.
 		ui.message(_("Right click"))
 		mouseHandler.executeMouseEvent(winUser.MOUSEEVENTF_RIGHTDOWN, 0, 0)
@@ -1343,6 +1375,22 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:NVDA+numpadDivide", "kb(laptop):NVDA+shift+m"),
 	)
 	def script_moveMouseToNavigatorObject(self, gesture: inputCore.InputGesture):
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import pointerActions
+
+			pointerActions.routeToNavigator()
+			return
+
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import pointerActions
+
+			pointerActions.routeToNavigator()
+			return
+
 		reviewPosition = api.getReviewPosition()
 		try:
 			reviewPositionStartPoint = reviewPosition.pointAtStart
@@ -1390,12 +1438,26 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:NVDA+numpadMultiply", "kb(laptop):NVDA+shift+n"),
 	)
 	def script_moveNavigatorObjectToMouse(self, gesture: inputCore.InputGesture):
-		# Translators: Reported when attempting to move the navigator object to the object under mouse pointer.
-		ui.message(_("Move navigator object to mouse"))
-		from linuxPlatform import pointer
+		from linuxPlatform import displayServer, pointer
 
-		pointer.refreshMouseObject()
-		obj = api.getMouseObject()
+		if displayServer.isWayland():
+			from linuxPlatform import waylandPointer
+
+			resolved = waylandPointer.objectAtPointer()
+			if resolved is None:
+				ui.message(platformFeatures.unavailableMessage(Feature.POINTER))
+				return
+			obj, _x, _y = resolved
+			if not api.setMouseObject(obj):
+				ui.message(gui.blockAction.Context.WINDOWS_LOCKED.translatedMessage)
+				return
+			# Translators: Reported when moving the navigator object to the object under the mouse pointer.
+			ui.message(_("Move navigator object to mouse"))
+		else:
+			# Translators: Reported when attempting to move the navigator object to the object under mouse pointer.
+			ui.message(_("Move navigator object to mouse"))
+			pointer.refreshMouseObject()
+			obj = api.getMouseObject()
 		# This script is available on the lock screen via getSafeScripts,
 		# as such observe the setNavigatorObject result to ensure
 		# the navigatorObject does not contain secure information
@@ -3121,6 +3183,14 @@ class GlobalCommands(ScriptableObject):
 		gesture="kb:NVDA+m",
 	)
 	def script_toggleMouseTracking(self, gesture):
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import waylandPointer
+
+			if not waylandPointer.isAvailable():
+				ui.message(platformFeatures.unavailableMessage(Feature.MOUSE_TRACKING))
+				return
 		if config.conf["mouse"]["enableMouseTracking"]:
 			# Translators: presented when the mouse tracking is toggled.
 			state = _("Mouse tracking off")
@@ -3137,10 +3207,23 @@ class GlobalCommands(ScriptableObject):
 		category=SCRCAT_MOUSE,
 	)
 	def script_toggleMouseAudioCoordinates(self, gesture: inputCore.InputGesture):
-		# Translators: Reported when mouse audio coordinates are toggled on.
-		enabledMsg = _("Mouse audio coordinates on")
-		# Translators: Reported when mouse audio coordinates are toggled off.
-		disabledMsg = _("Mouse audio coordinates off")
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import waylandPointer
+
+			if not waylandPointer.isAvailable():
+				ui.message(platformFeatures.unavailableMessage(Feature.MOUSE_AUDIO_COORDINATES))
+				return
+			# Translators: Reported when window-relative mouse audio coordinates are toggled on.
+			enabledMsg = _("Window-relative mouse audio coordinates on")
+			# Translators: Reported when window-relative mouse audio coordinates are toggled off.
+			disabledMsg = _("Window-relative mouse audio coordinates off")
+		else:
+			# Translators: Reported when mouse audio coordinates are toggled on.
+			enabledMsg = _("Mouse audio coordinates on")
+			# Translators: Reported when mouse audio coordinates are toggled off.
+			disabledMsg = _("Mouse audio coordinates off")
 		toggleBooleanValue(
 			configSection="mouse",
 			configKey="audioCoordinatesOnMouseMove",
@@ -3154,6 +3237,14 @@ class GlobalCommands(ScriptableObject):
 		category=SCRCAT_MOUSE,
 	)
 	def script_toggleMouseTextResolution(self, gesture):
+		from linuxPlatform import displayServer
+
+		if displayServer.isWayland():
+			from linuxPlatform import waylandPointer
+
+			if not waylandPointer.isAvailable():
+				ui.message(platformFeatures.unavailableMessage(Feature.MOUSE_TRACKING))
+				return
 		values = textInfos.MOUSE_TEXT_RESOLUTION_UNITS
 		labels = [textInfos.unitLabels[x] for x in values]
 		try:
@@ -5368,18 +5459,14 @@ platformFeatures.hideUnsupportedScripts(
 		"toggleScreenCurtain": Feature.SCREEN_CURTAIN,
 		"reportScreenCurtainState": Feature.SCREEN_CURTAIN,
 		"activateVisionSettingsDialog": Feature.VISUAL_HIGHLIGHT,
-		"leftMouseClick": Feature.POINTER,
-		"rightMouseClick": Feature.POINTER,
 		"toggleLeftMouseButton": Feature.POINTER,
 		"toggleRightMouseButton": Feature.POINTER,
 		"mouseScrollUp": Feature.POINTER,
 		"mouseScrollDown": Feature.POINTER,
 		"mouseScrollLeft": Feature.POINTER,
 		"mouseScrollRight": Feature.POINTER,
-		"moveMouseToNavigatorObject": Feature.POINTER,
-		"moveNavigatorObjectToMouse": Feature.POINTER,
 		"toggleMouseTracking": Feature.MOUSE_TRACKING,
-		"toggleMouseAudioCoordinates": Feature.MOUSE_TRACKING,
+		"toggleMouseAudioCoordinates": Feature.MOUSE_AUDIO_COORDINATES,
 		"toggleMouseTextResolution": Feature.MOUSE_TRACKING,
 		"recognizeWithTesseractOcr": Feature.CONTENT_RECOGNITION,
 		"cycleOcrLanguage": Feature.CONTENT_RECOGNITION,
@@ -5391,6 +5478,7 @@ platformFeatures.hideUnsupportedScripts(
 	keepGestures={
 		Feature.POINTER,
 		Feature.MOUSE_TRACKING,
+		Feature.MOUSE_AUDIO_COORDINATES,
 		Feature.SCREEN_CURTAIN,
 		Feature.CONTENT_RECOGNITION,
 	},

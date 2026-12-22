@@ -17,10 +17,14 @@ class Feature(Enum):
 	SCREEN_CURTAIN = auto()
 	#: The Visual Highlight vision enhancement provider.
 	VISUAL_HIGHLIGHT = auto()
-	#: Clicking, moving and finding the mouse pointer, and the object under it.
+	#: Pointer synthesis and X11 screen-coordinate mouse operations.
 	POINTER = auto()
-	#: Following the pointer as it moves, and the audio coordinates it plays.
+	#: Following and reporting the pointer as it moves.
 	MOUSE_TRACKING = auto()
+	#: Pointer audio coordinates, relative to a window or screen.
+	MOUSE_AUDIO_COORDINATES = auto()
+	#: Features requiring screen-wide pointer information.
+	MOUSE_SCREEN_COORDINATES = auto()
 	#: Optical character recognition using the current display session.
 	CONTENT_RECOGNITION = auto()
 
@@ -33,7 +37,7 @@ _WAYLAND_UNSUPPORTED: frozenset[Feature] = frozenset(
 		Feature.SCREEN_CURTAIN,
 		Feature.VISUAL_HIGHLIGHT,
 		Feature.POINTER,
-		Feature.MOUSE_TRACKING,
+		Feature.MOUSE_SCREEN_COORDINATES,
 	},
 )
 WAYLAND_UNAVAILABLE_MESSAGE = "Not available in this Wayland session."

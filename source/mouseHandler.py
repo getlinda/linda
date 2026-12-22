@@ -11,6 +11,7 @@ import tones
 import winUser
 import queueHandler
 import api
+from linuxPlatform import displayServer
 from linuxPlatform import pointer as _linuxPointer
 from linuxPlatform import screenBitmap as _linuxScreenBitmap
 import speech
@@ -39,6 +40,7 @@ ignoreInjected = False
 curMouseShape = ""
 _shapeTimer = None
 scrBmpObj = None
+_waylandWatcher = None
 #: The time (in seconds) at which the last mouse event occurred.
 #: @type: float
 lastMouseEventTime = 0
@@ -251,26 +253,92 @@ def executeMouseMoveEvent(x, y):
 # Register internal mouse event
 
 
+def _stopWaylandWatcher():
+	global _waylandWatcher
+	watcher, _waylandWatcher = _waylandWatcher, None
+	if watcher is not None:
+		watcher.stop()
+
+
+def _updateWaylandWatcher():
+	global _waylandWatcher
+	from linuxPlatform import keys, waylandPointer
+
+	if not keys.isEnabled() or not config.conf["mouse"]["enableMouseTracking"]:
+		_stopWaylandWatcher()
+		return
+
+	if _waylandWatcher is None:
+		_waylandWatcher = waylandPointer.Watcher(core.requestPump)
+		_waylandWatcher.start()
+
+
+def _executeWaylandMouseSample(sample):
+	global lastMouseEventTime
+	from linuxPlatform import sessionLock, waylandPointer
+
+	if sessionLock.isLocked() or not config.conf["mouse"]["enableMouseTracking"]:
+		return
+
+	resolved = waylandPointer.objectAtSample(sample)
+	if resolved is None or sessionLock.isLocked():
+		return
+
+	obj, x, y = resolved
+	old = api.getMouseObject()
+	if obj == old:
+		obj = old
+
+	if not api.setMouseObject(obj) or sessionLock.isLocked():
+		return
+
+	if config.conf["mouse"]["audioCoordinatesOnMouseMove"] and not obj.sleepMode:
+		position = waylandPointer.audioPosition(obj, x, y)
+		if position is not None and not sessionLock.isLocked():
+			audioX, audioY, width, height = position
+			playAudioCoordinates(
+				audioX,
+				audioY,
+				width,
+				height,
+				wx.Point(0, 0),
+				detectBrightness=False,
+			)
+
+	lastMouseEventTime = time.time()
+	try:
+		eventHandler.executeEvent("mouseMove", obj, x=x, y=y)
+	except Exception:
+		log.exception("Reporting Wayland pointer movement")
+
+
 def initialize():
 	global curMousePos, scrBmpObj, _shapeTimer
-	# The X server gives the brightness under the pointer, which audio coordinates read, and knows
-	# where the pointer is.
-	scrBmpObj = _linuxScreenBitmap.ScreenBitmap(1, 1)
-	(x, y) = wx.GetMousePosition().Get()
-	desktopObject = api.getDesktopObject()
-	try:
-		mouseObject = desktopObject.objectFromPoint(x, y)
-	except:  # noqa: E722
-		log.exception("Error retrieving initial mouse object")
-		mouseObject = None
-	if not mouseObject:
-		mouseObject = api.getDesktopObject()
-	api.setMouseObject(mouseObject)
-	curMousePos = (x, y)
+	if displayServer.isWayland():
+		api.setMouseObject(api.getDesktopObject())
+		curMousePos = (0, 0)
+	else:
+		# The X server gives the brightness under the pointer, which audio coordinates read, and knows
+		# where the pointer is.
+		scrBmpObj = _linuxScreenBitmap.ScreenBitmap(1, 1)
+		(x, y) = wx.GetMousePosition().Get()
+		desktopObject = api.getDesktopObject()
+		try:
+			mouseObject = desktopObject.objectFromPoint(x, y)
+		except:  # noqa: E722
+			log.exception("Error retrieving initial mouse object")
+			mouseObject = None
+		if not mouseObject:
+			mouseObject = api.getDesktopObject()
+		api.setMouseObject(mouseObject)
+		curMousePos = (x, y)
 	winInputHook.initialize()
 	winInputHook.setCallbacks(mouse=internal_mouseEvent)
 	# Follow the pointer on the X display.
-	_linuxPointer.startWatching()
+	if displayServer.isWayland():
+		_updateWaylandWatcher()
+	else:
+		_linuxPointer.startWatching()
 	_shapeTimer = gui.NonReEntrantTimer(_reportShape)
 
 
@@ -281,6 +349,14 @@ def _reportShape():
 
 def pumpAll():
 	global mouseMoved, curMousePos  # noqa: PLW0602
+	if displayServer.isWayland():
+		_updateWaylandWatcher()
+		if _waylandWatcher is not None:
+			sample = _waylandWatcher.takeLatest()
+			if sample is not None:
+				_executeWaylandMouseSample(sample)
+		return
+
 	if mouseMoved:
 		mouseMoved = False
 		(x, y) = curMousePos
@@ -294,6 +370,11 @@ def terminate():
 	if isRightMouseButtonLocked():
 		unlockRightMouseButton()
 	scrBmpObj = None
+	_stopWaylandWatcher()
+	if displayServer.isWayland():
+		from linuxPlatform import pointerActions
+
+		pointerActions.terminate()
 	_linuxPointer.stopWatching()
 	winInputHook.terminate()
 	_shapeTimer.Stop()

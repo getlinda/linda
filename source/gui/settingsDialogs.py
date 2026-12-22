@@ -2107,7 +2107,11 @@ class MouseSettingsPanel(SettingsPanel):
 
 		# Translators: This is the label for a checkbox in the
 		# mouse settings panel.
-		audioText = _("&Play audio coordinates when mouse moves")
+		if platformFeatures.isSupported(Feature.MOUSE_SCREEN_COORDINATES):
+			audioText = _("&Play audio coordinates when mouse moves")
+		else:
+			# Translators: Mouse audio coordinates on Wayland are relative to a window.
+			audioText = _("&Play window-relative audio coordinates when mouse moves")
 		self.audioCheckBox = sHelper.addItem(wx.CheckBox(self, label=audioText))
 		self.bindHelpEvent("MouseSettingsAudio", self.audioCheckBox)
 		self.audioCheckBox.SetValue(config.conf["mouse"]["audioCoordinatesOnMouseMove"])
@@ -2129,6 +2133,11 @@ class MouseSettingsPanel(SettingsPanel):
 		)
 		self.bindHelpEvent("MouseSettingsHandleMouseControl", self.ignoreInjectedMouseInputCheckBox)
 		self.ignoreInjectedMouseInputCheckBox.SetValue(config.conf["mouse"]["ignoreInjectedMouseInput"])
+
+		if not platformFeatures.isSupported(Feature.MOUSE_SCREEN_COORDINATES):
+			self.shapeCheckBox.Disable()
+			self.audioDetectBrightnessCheckBox.Disable()
+			self.ignoreInjectedMouseInputCheckBox.Disable()
 
 	def onSave(self):
 		config.conf["mouse"]["reportMouseShapeChanges"] = self.shapeCheckBox.IsChecked()

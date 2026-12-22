@@ -31,13 +31,23 @@ CLICK = "Linda cannot click here"
 CURTAIN = "Screen Curtain is not available in this Wayland session. The screen can be seen."
 #: What NVDA says when it tried to enable a curtain and could not, as the alert's title.
 COULD_NOT = "Could not enable screen curtain"
-#: The global commands of the pointer and of mouse tracking.
-POINTER_COMMANDS = sorted(
+#: The global commands of the pointer's buttons, which a Wayland session has while linda-keyd moves the
+#: pointer, and which ask as they run.
+BUTTON_COMMANDS = sorted(
 	[
 		"leftMouseClick",
 		"rightMouseClick",
 		"toggleLeftMouseButton",
 		"toggleRightMouseButton",
+	],
+)
+#: The global commands that move between the pointer and the navigator object, which a Wayland session
+#: keeps for Linda's GNOME Shell extension to answer as they run.
+PLACE_COMMANDS = ["moveMouseToNavigatorObject", "moveNavigatorObjectToMouse"]
+#: The global commands of the pointer and of mouse tracking.
+POINTER_COMMANDS = sorted(
+	[
+		*BUTTON_COMMANDS,
 		"mouseScrollUp",
 		"mouseScrollDown",
 		"mouseScrollLeft",
@@ -119,9 +129,13 @@ def test_aWaylandSessionKeepsThePointersKeysAndSaysWhy(tmp_path: Path):
 	assert inX.value["bound"]["kb:numpaddivide"] == "script_leftMouseClick"
 	assert inX.value["bound"]["kb:numpadmultiply+nvda"] == "script_moveNavigatorObjectToMouse"
 	assert inX.value["bound"]["kb:control+escape+nvda"] == "script_toggleScreenCurtain"
-	# A Wayland session replaces each, keeps every key an X session has for them, and lists none.
-	assert done.value["replaced"] == sorted([*POINTER_COMMANDS, *CURTAIN_COMMANDS])
-	assert done.value["described"] == []
+	# A Wayland session replaces each but the buttons' and the moves between the pointer and the navigator
+	# object, keeps every key an X session has for them, and lists only those, which work while linda-keyd
+	# moves the pointer, and Linda's GNOME Shell extension answers, and say why not otherwise.
+	kept = sorted([*BUTTON_COMMANDS, *PLACE_COMMANDS])
+	replaced = sorted(set(POINTER_COMMANDS) - set(kept) | set(CURTAIN_COMMANDS))
+	assert done.value["replaced"] == replaced
+	assert done.value["described"] == kept
 	assert done.value["bound"] == inX.value["bound"]
 	# The navigator to the mouse included, which before said its own name and then the stale object.
 	assert done.value["spoken"] == [WAYLAND] * len(POINTER_COMMANDS + CURTAIN_COMMANDS)

@@ -569,6 +569,19 @@ class KernelKeySource:
 		#: Whether Num Lock was on before a numpad key was typed under the other state, until it is put
 		#: back as the last such key is released.
 		self._numLockBefore: bool | None = None
+		#: The pointer, with FEATURE_POINTER, on the thread that answers keys: the last POINTER_ message's
+		#: tag, and the button and whether it was a press of each POINTER_BUTTON not yet answered.
+		self._pointTag = 0
+		self._pointing: dict[int, tuple[int, bool]] = {}
+		#: The POINTER_ buttons pressed and not released, as far as NVDA knows, replaced whole, as
+		#: isPointerButtonDown reads it from other threads.
+		self._pointerDown: frozenset[int] = frozenset()
+		#: The POINTER_ messages that could not be sent yet, in order, each with its tag, as ("button",
+		#: button, down, tag) or ("move", x, y, tag): a release left unsent would leave the button down in
+		#: the helper, and a move behind it would drag. They go as the connection takes them again, and
+		#: since when the first has waited.
+		self._pointQueue: deque[tuple[str, int, int | bool, int]] = deque()
+		self._pointWaitingSince: float | None = None
 
 	def start(
 		self,
@@ -883,6 +896,125 @@ class KernelKeySource:
 			and bool(self._welcome.features & keydClient.FEATURE_TYPING)
 			and not self._lost
 		)
+
+	# The pointer, through the helper's virtual keyboard, where no program may move it, as in a Wayland
+	# session.
+
+	@property
+	def canPoint(self) -> bool:
+		"""Whether pointer moves and clicks go out on the helper's virtual keyboard: once the helper
+		granted FEATURE_POINTER, while this source has it."""
+		return (
+			bool(self._welcome.features & keydClient.FEATURE_POINTER)
+			and not self._lost
+			and not self._stopping
+		)
+
+	def pointerMove(self, x: int, y: int) -> None:
+		"""Move the pointer to x and y, each 0 to keydClient.POINTER_MAX across the whole desktop."""
+		if self.canPoint:
+			self._post(lambda: self._pointMove(x, y))
+
+	def pointerButton(self, button: int, down: bool) -> None:
+		"""Press or release a pointer button: keydClient.POINTER_LEFT, POINTER_RIGHT or POINTER_MIDDLE."""
+		if not self.canPoint:
+			return
+		pressed = set(self._pointerDown)
+		if down:
+			pressed.add(button)
+		else:
+			pressed.discard(button)
+		self._pointerDown = frozenset(pressed)
+		self._post(lambda: self._pointButton(button, down))
+
+	def isPointerButtonDown(self, button: int) -> bool:
+		"""Whether NVDA pressed this pointer button and has not released it, as far as it knows: the
+		helper releases every button as it lets go."""
+		return button in self._pointerDown
+
+	def _nextPointTag(self) -> int:
+		self._pointTag = self._pointTag % 0xFFFFFFFF + 1
+		return self._pointTag
+
+	def _pointMove(self, x: int, y: int) -> None:
+		if not self._pointQueue:
+			# A move that cannot go is not sent again: the next one says where the pointer is to be.
+			self._point(keydClient.pointerMove(self._nextPointTag(), x, y), retry=False)
+			return
+		# Behind a button that has not gone, only the last place is wanted.
+		if self._pointQueue[-1][0] == "move":
+			self._pointQueue.pop()
+		self._pointQueue.append(("move", x, y, self._nextPointTag()))
+		self._sendPointQueue()
+
+	def _pointButton(self, button: int, down: bool) -> None:
+		self._pointQueue.append(("button", button, down, self._nextPointTag()))
+		self._sendPointQueue()
+
+	def _sendPointQueue(self) -> None:
+		"""Send the waiting POINTER_ messages in order, as far as the connection takes them."""
+		while self._pointQueue:
+			kind, a, b, tag = self._pointQueue[0]
+			if kind == "move":
+				message = keydClient.pointerMove(tag, a, b)
+			else:
+				message = keydClient.pointerButton(tag, a, bool(b))
+			sent = self._point(message)
+			if self._lost:
+				# Giving the helper up forgot the queue, and the helper releases every button.
+				return
+			if sent is None:
+				# Not taken now: sent again as the connection is writable.
+				if self._pointWaitingSince is None:
+					self._pointWaitingSince = time.monotonic()
+				return
+			self._pointQueue.popleft()
+			if kind == "button":
+				if sent:
+					self._pointing[tag] = (a, bool(b))
+				elif b:
+					self._pointerDown = self._pointerDown - {a}
+		self._pointWaitingSince = None
+
+	def _pointerDue(self, now: float) -> float | None:
+		"""Give the helper up when a waiting POINTER_ message has not gone for as long as the helper waits
+		for silence, so that it releases the button itself as the connection closes.
+
+		:return: When to look again, or None while nothing waits.
+		"""
+		since = self._pointWaitingSince
+		if since is None or not self._pointQueue:
+			return None
+		deadline = since + self._welcome.heartbeatTimeout
+		if now >= deadline:
+			self._loseHelper("it did not take a pointer button NVDA sent")
+			return None
+		return deadline
+
+	def _point(self, message: bytes, retry: bool = True) -> bool | None:
+		"""Send a POINTER_ message: whether it went, or with retry, None when the connection did not take
+		it now but may later."""
+		if not self.canPoint:
+			return False
+		if not retry:
+			return self._send(message)
+		return self._send(message, blocked=None)
+
+	def _onPointed(self, message: keydClient.Pointed) -> None:
+		sent = self._pointing.pop(message.tag, None)
+		if message.outcome == keydClient.POINTED_OUT:
+			return
+		if sent is not None and sent[1]:
+			self._pointerDown = self._pointerDown - {sent[0]}
+		why = keydClient.POINTED_NAMES.get(message.outcome, f"had outcome {message.outcome}")
+		log.debug(f"A pointer move or click NVDA sent through linda-keyd {why}")
+
+	def _forgetPointer(self) -> None:
+		"""The helper released every button, as it does whenever it lets go."""
+		self._pointing.clear()
+		self._pointerDown = frozenset()
+		self._pointQueue.clear()
+		self._pointWaitingSince = None
 
 	def _currentLockKeys(self) -> dict[int, int]:
 		if self._environment is not None:
@@ -1527,16 +1659,18 @@ class KernelKeySource:
 
 	# The helper's connection, on the source's own thread.
 
-	def _send(self, message: bytes) -> bool:
-		"""Send a message to the helper; whether it went."""
+	def _send(self, message: bytes, blocked: bool | None = False) -> bool | None:
+		"""Send a message to the helper; whether it went, or blocked when the connection did not take it
+		now."""
 		if self._lost:
 			return False
 		try:
 			self._sock.send(message)
 		except BlockingIOError:
 			# The helper is not reading what this sends; it drops a client that does not read its own.
-			log.debugWarning("linda-keyd is not reading what NVDA sends")
-			return False
+			if blocked is False:
+				log.debugWarning("linda-keyd is not reading what NVDA sends")
+			return blocked
 		except OSError as e:
 			# The helper says why before it closes, and a send that finds it closed comes before that is
 			# read: what it said is the reason, not the broken pipe.
@@ -1590,14 +1724,14 @@ class KernelKeySource:
 			if now - woke > FROZEN:
 				# Stopped between two waits, as the commands above take next to nothing.
 				self._thawed(now - woke, now)
-			deadlines = [self._answer(now), self._beat(now), self._repeatNow(now)]
+			deadlines = [self._answer(now), self._beat(now), self._repeatNow(now), self._pointerDue(now)]
 			if self._lost:
 				return
 			due = min((t for t in deadlines if t is not None), default=None)
 			began = time.monotonic()
-			readable, _w, _x = select.select(
+			readable, writable, _x = select.select(
 				[self._sock, self._wakeRead],
-				[],
+				[self._sock] if self._pointQueue else [],
 				[],
 				None if due is None else max(0.0, due - began),
 			)
@@ -1609,6 +1743,8 @@ class KernelKeySource:
 				os.read(self._wakeRead, 4096)
 			if self._sock in readable:
 				self._readHelper()
+			if self._sock in writable and not self._lost:
+				self._sendPointQueue()
 
 	def _readHelper(self, atEnd: bool = True) -> None:
 		"""Act on every message the helper has sent.
@@ -1685,6 +1821,8 @@ class KernelKeySource:
 				)
 				if self._environment is not None:
 					self._tell(self._environment.noteVirtual, status)
+			case keydClient.Pointed():
+				self._onPointed(message)
 			case keydClient.ControllerInput():
 				if self._onControllerInput is not None:
 					try:
@@ -1700,6 +1838,7 @@ class KernelKeySource:
 		self._holding = False
 		emergency = reason == keydClient.RELEASED_EMERGENCY
 		self._releaseAll(dropUndecided=emergency)
+		self._forgetPointer()
 		if reason in (keydClient.RELEASED_BACKGROUND, keydClient.RELEASED_SESSION_UNKNOWN):
 			# It captures again by itself once this session is in front again, before which no key of
 			# this session's comes anywhere, or once logind says which session is; meanwhile the keys
@@ -1715,6 +1854,7 @@ class KernelKeySource:
 		if self._lost:
 			return
 		self._releaseAll()
+		self._forgetPointer()
 		self._lost = True
 		self._holding = False
 		self._virtualReady = False

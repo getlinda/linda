@@ -306,14 +306,6 @@ class GlobalCommands(ScriptableObject):
 			pointerActions.click(portalRemoteDesktop.BTN_LEFT)
 			return
 
-		from linuxPlatform import displayServer
-
-		if displayServer.isWayland():
-			from linuxPlatform import pointerActions, portalRemoteDesktop
-
-			pointerActions.click(portalRemoteDesktop.BTN_LEFT)
-			return
-
 		# Translators: Reported when left mouse button is clicked.
 		ui.message(_("Left click"))
 		mouseHandler.executeMouseEvent(winUser.MOUSEEVENTF_LEFTDOWN, 0, 0)
@@ -326,14 +318,6 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:numpadMultiply", "kb(laptop):NVDA+]"),
 	)
 	def script_rightMouseClick(self, gesture):
-		from linuxPlatform import displayServer
-
-		if displayServer.isWayland():
-			from linuxPlatform import pointerActions, portalRemoteDesktop
-
-			pointerActions.click(portalRemoteDesktop.BTN_RIGHT)
-			return
-
 		from linuxPlatform import displayServer
 
 		if displayServer.isWayland():
@@ -1375,14 +1359,6 @@ class GlobalCommands(ScriptableObject):
 		gestures=("kb:NVDA+numpadDivide", "kb(laptop):NVDA+shift+m"),
 	)
 	def script_moveMouseToNavigatorObject(self, gesture: inputCore.InputGesture):
-		from linuxPlatform import displayServer
-
-		if displayServer.isWayland():
-			from linuxPlatform import pointerActions
-
-			pointerActions.routeToNavigator()
-			return
-
 		from linuxPlatform import displayServer
 
 		if displayServer.isWayland():

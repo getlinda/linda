@@ -254,7 +254,7 @@ void authorization() {
 	check(!groups("0::/app-flatpak-a.slice/bar.scope").sandbox);
 	check(printable("one\ntwo\tthree") == "one?two?three");
 	check(printable("Żółć") == "Żółć" && printable("\xc2") == "?");
-	for (int fault = 0; fault <= 18; ++fault) {
+	for (int fault = 0; fault <= 19; ++fault) {
 		FakeLogin login;
 		Process process;
 		bool replaced = false;
@@ -272,7 +272,7 @@ void authorization() {
 			login.user.remote = true;
 			break;
 		case 4:
-			login.user.kind = "greeter";
+			login.user.kind = "lock-screen";
 			break;
 		case 5:
 			login.user.seat = "seat1";
@@ -329,6 +329,9 @@ void authorization() {
 		case 18:
 			login.active.uid++;
 			break;
+		case 19:
+			login.user.kind = "background";
+			break;
 		}
 		auto answer = admit(login, PEER, process, read);
 		bool ok = fault == 0 || fault == 10 || fault == 11 || fault == 12;
@@ -338,6 +341,42 @@ void authorization() {
 			auto reason = std::get<Refusal>(answer).reason;
 			check(reason == ((fault == 8 || fault == 14 || fault == 15) ? Goodbye::NotAuthorized
 																		: Goodbye::NotInFront));
+		}
+	}
+	// Greeters must pass the same admission checks as user sessions.
+	for (int fault = 0; fault <= 6; ++fault) {
+		FakeLogin login;
+		Process process;
+		login.user.kind = "greeter";
+		switch (fault) {
+		case 1:
+			login.user.uid++;
+			break;
+		case 2:
+			login.user.active = false;
+			break;
+		case 3:
+			login.user.remote = true;
+			break;
+		case 4:
+			login.user.seat = "seat1";
+			break;
+		case 5:
+			login.allowed = false;
+			break;
+		case 6:
+			login.active.uid++;
+			break;
+		}
+		auto answer = admit(login, PEER, process, proc);
+		check(login.asked == (fault == 0 || fault == 5));
+		if (!fault) {
+			check(std::holds_alternative<std::string>(answer));
+			check(std::get<std::string>(answer) == "2");
+		} else {
+			check(std::holds_alternative<Refusal>(answer));
+			check(std::get<Refusal>(answer).reason ==
+				  (fault == 5 ? Goodbye::NotAuthorized : Goodbye::NotInFront));
 		}
 	}
 	for (int phase = 0; phase <= 3; ++phase) {

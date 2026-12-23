@@ -750,6 +750,21 @@ void Core::reconcile(Time now) {
 		}
 		return;
 	}
+	// A new desktop may not have discovered the previous session's
+	// virtual keyboard. Release capture before recreating the device.
+	// Reconnecting within one session retains its device and lock state.
+	if (virtualSession != client->session) {
+		if (capturing) {
+			letGo(Released::Background, false, now);
+			return;
+		}
+		settling.reset();
+		virt.reset();
+		virtualSession = client->session;
+		leds.reset();
+		ledsBy.reset();
+		sysrqActive = false;
+	}
 	if (!virt) {
 		virt = devices.createVirtual();
 		if (!virt) {

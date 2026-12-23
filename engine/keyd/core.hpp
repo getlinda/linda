@@ -133,6 +133,7 @@ class Core {
 	using DeviceKey = std::pair<uint32_t, uint16_t>;
 	Devices &devices;
 	std::unique_ptr<VirtualKeyboard> virt;
+	std::optional<std::string> virtualSession;
 	std::optional<Settling> settling;
 	std::map<uint32_t, Kbd> keyboards;
 	std::map<uint32_t, Ctrl> controllers;

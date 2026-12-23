@@ -59,11 +59,46 @@ void admission() {
 		auto sent = t.packets();
 		check(sent.size() == 2 && sent[0][1] == uint8_t(Goodbye::Replaced) && sent[1] == welcome(0));
 		t.send({START}, 2);
+		check(t.virt.made == 2 && !t.kbd.grabbed);
+		t.step(VIRTUAL_SETTLE);
+		check(t.kbd.grabbed);
 		t.packets();
 		t.input(KEY_A, 1);
 		t.expect({encode({1, 10, KEY_A, KEY_PRESS, KEY_ASK})});
 	}
 }
+void virtualSessionTransitions() {
+	Fixture t;
+	t.capture(FEATURE_VIRTUAL_SEEN);
+	check(t.virt.made == 1);
+
+	// Reconnecting within the same desktop keeps the virtual device.
+	t.core.disconnected(1, t.now);
+	t.packets();
+	t.free();
+	t.admit(FEATURE_VIRTUAL_SEEN, 2, "2");
+	t.send({START}, 2);
+	check(t.virt.made == 1 && t.kbd.grabbed);
+	t.packets();
+
+	// Another desktop must discover a newly created virtual keyboard.
+	t.core.disconnected(2, t.now);
+	t.packets();
+	t.free();
+	t.core.frontChanged(front("3"), t.now);
+	t.admit(FEATURE_VIRTUAL_SEEN, 3, "3");
+	t.send({START}, 3);
+	check(t.virt.made == 2 && !t.kbd.grabbed);
+	t.virt.desktop(0);
+	t.core.virtualReady(t.now);
+	t.step(VIRTUAL_SETTLE - 1ms);
+	t.free();
+	t.step(1ms);
+	check(t.kbd.grabbed);
+	auto packets = t.packets();
+	check(std::ranges::count(packets, Packet{VIRTUAL, VIRTUAL_SEEN}) == 1);
+}
+
 void captureLifetime() {
 	for (int fail = 0; fail < 3; ++fail) {
 		Fixture t;
@@ -706,6 +741,7 @@ void controller() {
 } // namespace
 void coreTests() {
 	admission();
+	virtualSessionTransitions();
 	captureLifetime();
 	discovery();
 	orderAndDeadlines();

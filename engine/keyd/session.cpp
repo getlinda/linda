@@ -183,8 +183,8 @@ Admission admit(Login &login, Peer peer, const Process &process, const ReadProc 
 	if (s.seat != "seat0" || s.remote) {
 		return no("session " + s.id + " is not a local session of seat0");
 	}
-	if (s.kind != "user") {
-		return no("session " + s.id + " is of class " + s.kind + ", and only user sessions are served");
+	if (s.kind != "user" && s.kind != "greeter") {
+		return no("session " + s.id + " is of class " + s.kind + ", and only user and greeter sessions are served");
 	}
 	if (!s.active || active.state != Front::Session || s.id != active.id || active.uid != peer.uid) {
 		return no("session " + s.id + " is not in front");

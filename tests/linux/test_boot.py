@@ -866,3 +866,53 @@ def test_addOnStateOfTheWrongShapeIsSetAside(start: Start, tmp_path: Path):
 	# The error is logged, as for a state file that is not JSON at all.
 	nvda.assertClean(ignoring={"logErrors"}, logNames=("nvda.log",))
 	assert "Failed to deserialize add-ons state" in nvda.text("nvda.log")
+
+
+def test_secureGreeterStartsWithCopiedOpenEvv(start: Start, tmp_path: Path):
+	"""Start through the real greeter path, without a -c override or any test plug-ins."""
+	loginScreen = harness._loadFile("loginScreen", harness.SOURCE / "linuxPlatform/loginScreen.py")
+	src = tmp_path / "saved"
+	src.mkdir()
+	text = CONFIG_FIXTURE.read_text(encoding="utf-8").replace("synth = transcript", "synth = openevv")
+	(src / "nvda.ini").write_text(text, encoding="utf-8")
+	dest = tmp_path / "systemConfig"
+	loginScreen.copySystemConfig(str(src), str(dest), groups=("speech", "general"))
+	dest.chmod(0o555)
+	capture = tmp_path / "audio"
+	capture.mkdir()
+	nvda = start(
+		"greeterVoice",
+		None,
+		"--secure",
+		"--disable-addons",
+		env={
+			"XDG_SESSION_CLASS": "greeter",
+			"LINDA_SYSTEM_CONFIG_DIR": str(dest),
+			"LINDA_AUDIO_CAPTURE_DIR": str(capture),
+			"LINDA_AUDIO_SINK": "capture",
+		},
+	)
+	deadline = time.monotonic() + STARTUP_BOUND
+	while _readyCopy() != nvda.process.pid:
+		assert time.monotonic() < deadline and nvda.process.poll() is None, nvda.describe()
+		time.sleep(0.05)
+	assert "libeci.so" in Path(f"/proc/{nvda.process.pid}/maps").read_text()
+	subprocess.run(
+		[
+			sys.executable,
+			"-c",
+			(
+				"import wx; app = wx.App(); f = wx.Frame(None, title='Welcome'); "
+				"b = wx.Button(f, label='Sign in'); f.Show(); f.Raise(); b.SetFocus(); "
+				"wx.CallLater(3000, f.Close); app.MainLoop()"
+			),
+		],
+		check=True,
+		timeout=12,
+	)
+	nvda.process.send_signal(signal.SIGTERM)
+	assert nvda.waitForExit(SHUTDOWN_BOUND) == 0, nvda.describe()
+	assert any(any(wav.read_bytes()[44:]) for wav in capture.glob("*.wav"))
+	assert os.listdir(dest) == ["nvda.ini"]
+	assert not nvda.text("nvda.log")
+	nvda.assertClean()

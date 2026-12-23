@@ -13,6 +13,14 @@ APP = Path(@APP@)
 IMPORTS = @IMPORTS@
 RESOURCES = @RESOURCES@
 FLAG = Path("/etc/linda-gdm-enabled")
+EXPERIMENTAL_GDM_PATHS = (
+	Path("/etc/systemd/user/linda-gdm.service"),
+	Path("/etc/systemd/user/graphical-session.target.d/50-linda-gdm.service.conf"),
+)
+
+
+def _experimentalGdmConfigured() -> bool:
+	return any(path.exists() or path.is_symlink() for path in EXPERIMENTAL_GDM_PATHS)
 
 
 def _checkOwner(path, info):
@@ -117,6 +125,12 @@ def main() -> None:
 			return
 		if launching and not FLAG.is_file():
 			return
+		if (launching or mode == ["--enable"]) and _experimentalGdmConfigured():
+			if launching:
+				return
+			raise ValueError(
+				"Disable experimental GDM sign-in before enabling the native GNOME login integration."
+			)
 		if launching:
 			_pathChecker()(FLAG)
 		imports = verify(checkContents=mode != ["--verify-layout"])

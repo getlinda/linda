@@ -3,10 +3,14 @@
 # This file is covered by the GNU General Public License.
 # See the file COPYING for more details.
 
+import os.path
 import threading
+import weakref
+from itertools import chain, filterfalse
 from time import sleep
 from typing import (
 	TYPE_CHECKING,
+	Self,
 )
 
 import addonAPIVersion
@@ -14,26 +18,30 @@ import config
 import NVDAState
 import ui
 import wx
+from addonHandler import Addon, AddonBase, AddonManifest, getAvailableAddons
 from addonStore.dataManager import addonDataManager
 from addonStore.models.addon import (
 	_AddonGUIModel,
 	_AddonManifestModel,
 	_AddonStoreModel,
 )
-from addonStore.models.status import _StatusFilterKey, getStatus
+from addonStore.models.manifest import _getAddonManifestsFromPath
+from addonStore.models.status import AvailableAddonStatus, _StatusFilterKey, getStatus
 from addonStore.models.version import getPlatformWarning
 from config.configFlags import AddonsAutomaticUpdate
-from linuxPlatform import messageSounds, nvdaAddonStore
+from linuxPlatform import messageSounds, nvdaAddonStore, xdg
 from logHandler import log
 from speech.priorities import SpeechPriority
+from utils.caseInsensitiveCollections import CaseInsensitiveSet
 
 import gui
 from gui.addonGui import ConfirmAddonInstallDialog, ErrorAddonInstallDialog, promptUserForRestart
 from gui.addonStoreGui.viewModels.addonList import AddonListItemVM
 from gui.contextHelp import ContextHelpMixin
-from gui.dpiScalingHelper import getScaleFactor
+from gui.dpiScalingHelper import DpiScalingHelperMixinWithoutInit, getScaleFactor
 from gui.guiHelper import (
 	BORDER_FOR_DIALOGS,
+	COMPLEX_DIALOG_WIDTH,
 	SPACE_BETWEEN_VERTICAL_DIALOG_ITEMS,
 	BoxSizerHelper,
 	ButtonHelper,
@@ -663,3 +671,305 @@ def _updateAddons(addonsPendingUpdate: list[_AddonGUIModel]):
 		)
 
 	wx.CallAfter(mainThreadCallback)
+
+
+class _CopyAddonsDialog(
+	DpiScalingHelperMixinWithoutInit,
+	ContextHelpMixin,
+	wx.Dialog,
+):
+	"""A dialog which asks the user which add-ons to copy to or remove from the system profile.
+
+	The dialog displays add-ons from both the user configuration and the system-wide
+	configuration. Add-ons only in the system config are shown as pending removal and
+	cannot be selected for copying.
+	"""
+
+	helpId = "CopyAddonsToSystemProfileDialog"
+
+	@classmethod
+	def _instance(cls) -> Self | None:
+		"""Retrieves the globally unique instance of this class, if any."""
+		# Return None until this is replaced with a weakref.ref object.
+		# Then the instance is retrieved by treating that object as a callable.
+		return None
+
+	def __new__(cls, *args, **kwargs):
+		instance = cls._instance()
+		if instance is None:
+			return super().__new__(cls, *args, **kwargs)
+		return instance
+
+	def __init__(
+		self,
+		parent: wx.Window,
+		availableAddons: dict[str, Addon],
+		systemManifests: dict[str, AddonManifest],
+		returnList: list[str],
+	):
+		"""Initializer.
+
+		:param parent: The dialog's parent window.
+		:param availableAddons: Dict mapping (case-folded) add-on name
+			to :class:`Addon` for the add-ons that are available to be copied to the system profile.
+		:param systemManifests: Dict mapping (case-folded) add-on name
+			to :class:`AddonManifest` for the add-ons in the system profile.
+		:param returnList: A list that will be modified in place with the add-on IDs that the user wishes to copy.
+		:raises RuntimeError: If an instance of this class already exists.
+		:raises ValueError: If ``availableAddons`` and ``systemManifests`` are both empty.
+
+		.. note::
+			``availableAddons`` and ``systemManifests`` must contain at least one add-on between them.
+		"""
+		if type(self)._instance() is not None:
+			raise RuntimeError("Attempting to open multiple _CopyAddonsDialog instances")
+		if len(availableAddons) == len(systemManifests) == 0:
+			raise ValueError(
+				"Unable to show copy add-ons dialog when there are no add-ons in the user and system config.",
+			)
+		type(self)._instance = weakref.ref(self)
+		super().__init__(
+			parent,
+			wx.ID_ANY,
+			# Translators: The title of the dialog which allows users to select which add-ons to copy to the system profile.
+			pgettext("addonStore", "Copy Settings to System-wide Configuration"),
+		)
+		self._availableAddons = tuple(availableAddons.values())
+		self._systemManifests = systemManifests
+		self._allManifests = tuple(
+			(
+				addon.manifest if (addon := availableAddons.get(name)) is not None else None,
+				systemManifests.get(name),
+			)
+			for name in chain(availableAddons, filterfalse(availableAddons.__contains__, systemManifests))
+		)
+		self._returnList = returnList
+
+		mainSizer = wx.BoxSizer(wx.VERTICAL)
+		sHelper = BoxSizerHelper(self, wx.VERTICAL)
+		labelStrings = []
+		if availableAddons:
+			labelStrings.append(
+				pgettext(
+					"addonStore",
+					# Translators: Explanatory text in the dialog which allows users to select which add-ons to copy to Linda's system config.
+					"One or more add-ons are currently enabled in your Linda configuration. "
+					"Add-ons running during sign-in can access sensitive information, including passwords, and execute code with the permissions of the sign-in account. "
+					"You are strongly encouraged to copy only add-ons that you absolutely require in order to use Linda during sign-in.",
+				),
+			)
+		if systemManifests.keys() - availableAddons.keys():
+			labelStrings.append(
+				pgettext(
+					"addonStore",
+					# Translators: Explanatory text in the dialog which allows users to select which add-ons to copy to Linda's system config.
+					"The system-wide Linda configuration contains add-ons that are not present in your configuration. "
+					"If you continue, these add-ons will be removed from the system-wide configuration.",
+				),
+			)
+		if availableAddons:
+			labelStrings.append(
+				pgettext(
+					"addonStore",
+					# Translators: Instructional text in the dialog which allows users to select which add-ons to copy to Linda's system config.
+					"Check only the add-ons you wish to copy to the system-wide configuration.",
+				),
+			)
+		label = wx.StaticText(
+			self,
+			label="\n\n".join(labelStrings),
+		)
+		label.Wrap(self.scaleSize(COMPLEX_DIALOG_WIDTH))
+		sHelper.addItem(label)
+
+		self._addonCheckboxes = []
+		self._addonsPanel = wx.ScrolledWindow(self, style=wx.TAB_TRAVERSAL | wx.VSCROLL)
+		self._addonsPanel.SetScrollRate(0, self.scaleSize(10))
+		self._addonsPanel.SetMinSize((self.scaleSize(COMPLEX_DIALOG_WIDTH), self.scaleSize(220)))
+		self._addonsSizer = wx.BoxSizer(wx.VERTICAL)
+		self._addonsPanel.SetSizer(self._addonsSizer)
+		sHelper.addItem(self._addonsPanel)
+
+		buttonHelper = ButtonHelper(wx.HORIZONTAL)
+		# Translators: The label for a button in the copy add-ons dialog which will initiate the copy process
+		button = buttonHelper.addButton(self, label=pgettext("addonStore", "&Continue"), id=wx.ID_OK)
+		button.SetDefault()
+		# Translators: The label for a button in the copy add-ons dialog which will abandon the copy process
+		buttonHelper.addButton(self, label=pgettext("addonStore", "Cancel"), id=wx.ID_CANCEL)
+		self.Bind(wx.EVT_BUTTON, self.onContinue, id=wx.ID_OK)
+		self.Bind(wx.EVT_BUTTON, self.onCancel, id=wx.ID_CANCEL)
+		self.Bind(wx.EVT_CLOSE, self.onClose)
+		sHelper.addDialogDismissButtons(buttonHelper, separated=True)
+		self._populateAddonsList()
+
+		mainSizer.Add(
+			sHelper.sizer,
+			border=BORDER_FOR_DIALOGS,
+			flag=wx.ALL | wx.EXPAND,
+			proportion=1,
+		)
+		mainSizer.Fit(self)
+		self.SetSizer(mainSizer)
+		self.CentreOnParent()
+
+	def _populateAddonsList(self):
+		"""Create native accessible checkboxes for the available add-ons."""
+		# Translators: Shown when an add-on is not installed.
+		notInstalled = pgettext("addonStore", "Not installed")
+		for userManifest, systemManifest in self._allManifests:
+			manifest = userManifest or systemManifest
+			userVersion = userManifest["version"] if userManifest is not None else notInstalled
+			systemVersion = systemManifest["version"] if systemManifest is not None else notInstalled
+			# Translators: Accessible label for an add-on selection checkbox.
+			label = pgettext(
+				"addonStore",
+				"{name}, user version {userVersion}, system-wide version {systemVersion}",
+			).format(
+				name=manifest["summary"],
+				userVersion=userVersion,
+				systemVersion=systemVersion,
+			)
+			row = wx.BoxSizer(wx.HORIZONTAL)
+			if userManifest is not None:
+				checkbox = wx.CheckBox(self._addonsPanel, label=label)
+				checkbox.SetValue(systemManifest is not None)
+				self._addonCheckboxes.append(checkbox)
+				row.Add(checkbox, proportion=1, flag=wx.ALIGN_CENTER_VERTICAL | wx.ALL, border=5)
+			else:
+				# Translators: Identifies an add-on that will be removed.
+				label = pgettext("addonStore", "Will be removed: {addon}").format(addon=label)
+				row.Add(
+					wx.StaticText(self._addonsPanel, label=label),
+					proportion=1,
+					flag=wx.ALIGN_CENTER_VERTICAL | wx.ALL,
+					border=5,
+				)
+			# Translators: Button to show information about a particular add-on.
+			about = wx.Button(
+				self._addonsPanel,
+				label=pgettext("addonStore", "About {name}...").format(name=manifest["summary"]),
+			)
+			about.Bind(wx.EVT_BUTTON, lambda evt, manifest=manifest: self._showManifestInfo(manifest))
+			row.Add(about, flag=wx.ALIGN_CENTER_VERTICAL | wx.ALL, border=5)
+			self._addonsSizer.Add(row, flag=wx.EXPAND)
+		self._addonsPanel.FitInside()
+		if self._addonCheckboxes:
+			wx.CallAfter(self._addonCheckboxes[0].SetFocus)
+
+	def _showManifestInfo(self, manifest: AddonManifest):
+		# _showAddonInfo takes an _AddonGUIModel, but all we have is an AddonTemplate.
+		# The most direct way to create an _AddonGUIModel from an AddonTemplate is to use _createGUIModelFromManifest, but it takes an AddonBase.
+		# Since we want to avoid the side effects of Addon, and this isn't an AddonBundle, dynamically create an AddonBase subclass that wraps this manifest.
+		addon = type("TempAddon", (AddonBase,), dict(manifest=manifest))()  # noqa: C408
+		_showAddonInfo(addon._addonGuiModel)
+
+	def onClose(self, evt: wx.CloseEvent):
+		if not self.GetReturnCode():
+			self.SetReturnCode(wx.ID_CANCEL)
+		self.DestroyLater()  # ensure that the _instance weakref is destroyed.
+
+	def onCancel(self, evt: wx.CommandEvent):
+		self.EndModal(evt.GetId())
+		self.Close()
+
+	def onContinue(self, evt: wx.CommandEvent):
+		returnCode = evt.GetId()
+		toCopy = tuple(
+			addon.name
+			for idx, addon in enumerate(self._availableAddons)
+			if self._addonCheckboxes[idx].GetValue()
+		)
+		countRemoved = len(CaseInsensitiveSet(self._systemManifests.keys()) - CaseInsensitiveSet(toCopy))
+		if toCopy or countRemoved:
+			messageStrings = []
+			if toCopy:
+				messageStrings.append(
+					npgettext(
+						"addonStore",
+						# Translators: A message to warn the user when attempting to copy add-ons for use on secure screens
+						"You have selected to copy {num} add-on to Linda's system-wide configuration. "
+						"Using this add-on during sign-in is a serious security risk.",
+						"You have selected to copy {num} add-ons to Linda's system-wide configuration. "
+						"Using these add-ons during sign-in is a serious security risk.",
+						len(toCopy),
+					).format(num=len(toCopy)),
+				)
+			if countRemoved:
+				messageStrings.append(
+					npgettext(
+						"addonStore",
+						# Translators: A message to warn the user when copying their configuration will remove add-ons
+						"This action will remove {num} add-on from Linda's system-wide configuration. ",
+						"This action will remove {num} add-ons from Linda's system-wide configuration. ",
+						countRemoved,
+					).format(num=countRemoved),
+				)
+			messageStrings.append(
+				pgettext(
+					"addonStore",
+					# Translators: A prompt asking the user to confirm whether to perform an action.
+					"Are you sure you want to continue?",
+				),
+			)
+			match gui.messageBox(
+				"\n\n".join(messageStrings),
+				# Translators: The title of the warning dialog displayed when trying to
+				# copy add-ons for use on secure screens.
+				pgettext("addonStore", "Warning"),
+				wx.YES | wx.NO | wx.CANCEL | wx.NO_DEFAULT | wx.ICON_WARNING,
+				self,
+			):
+				case wx.CANCEL:
+					returnCode = wx.ID_CANCEL
+				case wx.YES:
+					self._returnList.extend(toCopy)
+				case _:
+					return
+		self.EndModal(returnCode)
+		self.Close()
+
+
+def _getAddonsToCopy(parent: wx.Window) -> list[str] | None:
+	"""Get a list of add-on IDs to copy to the system profile.
+
+	This function asks the user which add-ons they want to copy to the system profile,
+	and returns the add-on IDs of those they select.
+	If no add-ons are enabled in the user config and no add-ons exist in the system config,
+	the user is not asked, and no add-on IDs are returned.
+
+	.. warning::
+		This function is blocking.
+
+	:param parent: The window to use as the dialog's parent.
+	:return: If the user cancels the process, ``None``.
+		Otherwise, a list of add-on IDs to copy.
+		Note that this list may be empty, in which case there are either no
+		enabled add-ons in the user config, or the user has chosen to copy no add-ons.
+	"""
+	addonsToCopy: list[str] = []
+	enabledAddons = {
+		addon.name.casefold(): addon
+		for addon in getAvailableAddons(
+			filterFunc=lambda addon: (
+				getStatus(addon._addonGuiModel, _StatusFilterKey.INSTALLED)
+				in (
+					AvailableAddonStatus.ENABLED,
+					AvailableAddonStatus.RUNNING,
+					AvailableAddonStatus.INCOMPATIBLE_ENABLED,
+				)
+			),
+		)
+	}
+	systemAddonsDir = os.path.join(xdg.systemConfigDir(), "addons")
+	try:
+		systemManifests = {
+			manifest["name"].casefold(): manifest for manifest in _getAddonManifestsFromPath(systemAddonsDir)
+		}
+	except OSError:
+		log.debug("Unable to get system add-ons.", exc_info=True)
+		systemManifests = {}
+	if len(enabledAddons) == len(systemManifests) == 0:
+		return addonsToCopy
+	if _CopyAddonsDialog(parent, enabledAddons, systemManifests, addonsToCopy).ShowModal() != wx.ID_OK:
+		return None
+	return addonsToCopy

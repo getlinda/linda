@@ -31,6 +31,8 @@ GDM_GREETER_OPTION = "--gdm-greeter"
 WINE_SETUP_OPTION = "--setup-wine"
 WINE_UNSETUP_OPTION = "--unsetup-wine"
 WINE_EXEC_OPTION = "--wine-exec"
+#: Internal option used with pkexec to apply login-screen changes as root.
+LOGIN_SCREEN_APPLY_OPTION = "--apply-login-screen"
 
 
 def _tell(message: str) -> None:
@@ -91,6 +93,15 @@ def _handOverToWineExec(arguments: list[str]) -> NoReturn:
 	from linuxPlatform.wine import setup
 
 	setup.execMain(arguments)
+
+
+def _handOverToLoginScreenApply(arguments: list[str]) -> NoReturn:
+	from linuxPlatform import bootstrap
+
+	bootstrap.install()
+	from linuxPlatform import loginScreen
+
+	sys.exit(loginScreen.main(arguments))
 
 
 _startupAddonHandlers: list[object] = []
@@ -205,6 +216,8 @@ def main() -> NoReturn:
 			sys.exit(2)
 		_handOverToOutsideOption(sys.argv[1])
 	cliArgs = sys.argv[1:]
+	if cliArgs and cliArgs[0] == LOGIN_SCREEN_APPLY_OPTION:
+		_handOverToLoginScreenApply(cliArgs[1:])
 	if WINE_EXEC_OPTION in cliArgs:
 		execIdx = cliArgs.index(WINE_EXEC_OPTION)
 		if "-h" not in cliArgs[:execIdx] and "--help" not in cliArgs[:execIdx]:
@@ -218,6 +231,20 @@ def main() -> NoReturn:
 	from linuxPlatform import bootstrap
 
 	bootstrap.install()
+
+	if cliArgs == ["--sddm-greeter"]:
+		import time
+
+		from linuxPlatform import displayServer
+
+		for _attempt in range(120):
+			if displayEnv := displayServer.sddmDisplayEnvironment():
+				os.environ.update(displayEnv, XDG_SESSION_CLASS="greeter")
+				sys.argv[1:] = ["--secure"]
+				break
+			time.sleep(0.25)
+		else:
+			_fail("No SDDM greeter display became available")
 
 	import globalVars
 	import NVDAState
@@ -390,13 +417,25 @@ def main() -> NoReturn:
 
 	if NVDAState._forceSecureModeEnabled():
 		appArgs.secure = True
+	tempGreeterConfigDir: str | None = None
 	if isRunningOnSecureDesktop():
 		if not NVDAState._serviceDebugEnabled():
 			appArgs.secure = True
 		appArgs.changeScreenReaderFlag = False
 		appArgs.minimal = True
-		# The GDM service supplies a temporary config path. Other greeter launches use the greeter
-		# user's own configuration directory.
+		if not appArgs.configPath:
+			greeterDir, isTemp = xdg.greeterConfigDir()
+			appArgs.configPath = greeterDir
+			if isTemp:
+				tempGreeterConfigDir = greeterDir
+	if session.isGreeter():
+		from linuxPlatform.loginScreen import canLoadGreeterAddons
+
+		appArgs.disableAddons = (
+			appArgs.disableAddons
+			or not appArgs.secure
+			or not canLoadGreeterAddons(appArgs.configPath or "")
+		)
 	# Also only once the locks are held, as the copy being replaced could still have been writing the
 	# add-on store's cache. Secure mode writes nothing, and a directory given with -c keeps its caches.
 	if not appArgs.secure and xdg.isDefaultConfigDir(appArgs.configPath or xdg.userConfigDir()):
@@ -468,6 +507,10 @@ def main() -> NoReturn:
 	systemdNotify.stop()
 	sessionClient.stop()
 	idleInhibitor.stop()
+	if tempGreeterConfigDir is not None:
+		import shutil
+
+		shutil.rmtree(tempGreeterConfigDir, ignore_errors=True)
 	# The copy a restart started sends SIGTERM as it takes over, and as the interpreter finalises it puts
 	# the handler's signals back to their default action, so that a copy slower to finalise than the new
 	# one to start was ended by the signal instead of exiting cleanly. It is leaving anyway, and the new

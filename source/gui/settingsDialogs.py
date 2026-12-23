@@ -889,6 +889,166 @@ class GeneralSettingsPanel(SettingsPanel):
 			settingsSizerHelper.addItem(self.startAtGdmCheckBox)
 			self.bindHelpEvent("GeneralSettingsStartAtGdm", self.startAtGdmCheckBox)
 
+		self.startOnLogonScreenCheckBox = wx.CheckBox(
+			self,
+			# Translators: The label for a setting in general settings to
+			# allow NVDA to come up on the login screen.
+			label=_("Use Linda during sign-in (requires administrator privileges)"),
+		)
+		self.bindHelpEvent("GeneralSettingsStartOnLogOnScreen", self.startOnLogonScreenCheckBox)
+		self.startOnLogonScreenCheckBox.SetValue(config.getStartOnLogonScreen())
+		if globalVars.appArgs.secure:
+			self.startOnLogonScreenCheckBox.Disable()
+		settingsSizerHelper.addItem(self.startOnLogonScreenCheckBox)
+
+		from linuxPlatform import loginScreen
+
+		self.refreshSignInButton = wx.Button(
+			self,
+			label=_("Refresh sign-in configuration (requires administrator privileges)"),
+		)
+		self.refreshSignInButton.Enable(not globalVars.appArgs.secure and loginScreen.needsRefresh())
+		self.refreshSignInButton.Bind(wx.EVT_BUTTON, self.onRefreshSignIn)
+		settingsSizerHelper.addItem(self.refreshSignInButton)
+
+		self.copySettingsButton = wx.Button(
+			self,
+			label=_(
+				# Translators: The label for a button in general settings to copy
+				# current user settings to system settings for use on the sign-in screen.
+				"Copy saved settings for sign-in (requires administrator privileges)",
+			),
+		)
+		self.bindHelpEvent("GeneralSettingsCopySettings", self.copySettingsButton)
+		self.copySettingsButton.Bind(wx.EVT_BUTTON, self.onCopySettings)
+		if globalVars.appArgs.secure:
+			self.copySettingsButton.Disable()
+		settingsSizerHelper.addItem(self.copySettingsButton)
+
+	def onRefreshSignIn(self, evt):
+		import systemUtils
+		from linuxPlatform import loginScreen
+
+		if globalVars.appArgs.secure or not loginScreen.needsRefresh():
+			return
+		answer = gui.messageBox(
+			_(
+				"Update the existing sign-in configuration? "
+				"This allows administrator-approved copied add-ons to run during sign-in. "
+				"Your copied settings and add-on selection will not change."
+			),
+			_("Refresh sign-in configuration"),
+			style=wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING,
+			parent=self,
+		)
+		if answer != wx.YES:
+			return
+		try:
+			systemUtils.ExecAndPump(loginScreen.refresh)
+		except (OSError, RuntimeError) as e:
+			gui.messageBox(
+				str(e),
+				_("Error refreshing sign-in configuration"),
+				style=wx.OK | wx.ICON_ERROR,
+				parent=self,
+			)
+			return
+		pending = loginScreen.needsRefresh()
+		self.refreshSignInButton.Enable(pending)
+		self.startOnLogonScreenCheckBox.SetValue(config.getStartOnLogonScreen())
+		if pending:
+			message = _("The sign-in configuration still needs refreshing.")
+		else:
+			message = _(
+				"Sign-in configuration refreshed. Save your work and restart "
+				"the computer before testing the login screen."
+			)
+		gui.messageBox(
+			message,
+			_("Refresh sign-in configuration"),
+			style=wx.OK | wx.ICON_INFORMATION,
+			parent=self,
+		)
+
+	def onCopySettings(self, evt):
+		import systemUtils
+
+		choices = (
+			("speech", _("Speech, voice and audio")),
+			("braille", _("Braille")),
+			("keyboard", _("Keyboard and input gestures")),
+			("general", _("General settings, navigation and formatting")),
+			("profiles", _("Apply the selected settings to saved profiles and copy their triggers")),
+			("dictionaries", _("Speech dictionaries")),
+		)
+		with wx.Dialog(self, title=_("Copy Settings")) as dialog:
+			layout = wx.BoxSizer(wx.VERTICAL)
+			layout.Add(
+				wx.StaticText(
+					dialog,
+					label=_(
+						"Choose saved settings to use during sign-in. This replaces the previous copy.\n"
+						"Other users can read the copied settings. You can select add-ons next. Remote Access is excluded.",
+					),
+				),
+				flag=wx.ALL,
+				border=10,
+			)
+			boxes = {}
+			for key, label in choices:
+				box = boxes[key] = wx.CheckBox(dialog, label=label)
+				box.SetValue(key not in ("profiles", "dictionaries"))
+				layout.Add(box, flag=wx.LEFT | wx.RIGHT | wx.BOTTOM, border=10)
+			buttons = dialog.CreateButtonSizer(wx.OK | wx.CANCEL)
+			proceed = dialog.FindWindowById(wx.ID_OK, dialog)
+			proceed.SetLabel(_("&Continue"))
+			layout.Add(buttons, flag=wx.EXPAND | wx.ALL, border=10)
+			dialog.SetSizerAndFit(layout)
+			dialog.CenterOnParent()
+			boxes["speech"].SetFocus()
+			if dialog.ShowModal() != wx.ID_OK:
+				return
+			groups = tuple(key for key, box in boxes.items() if box.IsChecked())
+		from .addonStoreGui.controls.messageDialogs import _getAddonsToCopy
+
+		addonsToCopy = _getAddonsToCopy(self.GetTopLevelParent())
+		if addonsToCopy is None:
+			return
+		progress = gui.IndeterminateProgressDialog(
+			self, _("Copy Settings"), _("Copying settings for sign-in…")
+		)
+		try:
+			try:
+				ui.message(_("Copying settings for sign-in…"))
+				systemUtils.ExecAndPump(
+					config.setSystemConfigToCurrentConfig,
+					groups,
+					addonsToCopy=tuple(addonsToCopy),
+				)
+			finally:
+				progress.done()
+		except (OSError, PermissionError, RuntimeError) as e:
+			log.warning("Could not copy settings to system configuration", exc_info=True)
+			gui.messageBox(
+				str(e),
+				# Translators: The title of an error dialog when copying settings fails.
+				_("Error Copying"),
+				style=wx.OK | wx.ICON_ERROR,
+				parent=self,
+			)
+			return
+		gui.messageBox(
+			# Translators: A message shown after user settings are copied to the system configuration.
+			_(
+				"Settings copied successfully. To start Linda during sign-in, "
+				"select Use Linda during sign-in and press OK in Settings.",
+			),
+			# Translators: The title of a success dialog after copying user settings.
+			_("Success"),
+			style=wx.OK,
+			parent=self,
+		)
+
 	def onSave(self):
 		from subprocess import SubprocessError
 
@@ -926,6 +1086,44 @@ class GeneralSettingsPanel(SettingsPanel):
 		config.conf["general"]["playStartAndExitSounds"] = self.playStartAndExitSoundsCheckBox.IsChecked()
 		if self.startAfterLogonCheckBox.IsEnabled():
 			config.setStartAfterLogon(self.startAfterLogonCheckBox.GetValue())
+		if self.startOnLogonScreenCheckBox.IsEnabled():
+			import systemUtils
+
+			try:
+				change = systemUtils.ExecAndPump(
+					config.setStartOnLogonScreen,
+					self.startOnLogonScreenCheckBox.GetValue(),
+				)
+				if change.funcRes:
+					gui.messageBox(
+						# Translators: LightDM keeps its startup configuration across sign-outs.
+						_(
+							"Save your work and restart the computer to use Linda during sign-in. "
+							"Signing out alone will keep the previous LightDM settings.",
+						),
+						_("Restart required"),
+						style=wx.OK | wx.ICON_INFORMATION,
+						parent=self,
+					)
+			except PermissionError as e:
+				# Cancelling the administrator prompt affects only the sign-in preference.
+				self.startOnLogonScreenCheckBox.SetValue(config.getStartOnLogonScreen())
+				gui.messageBox(
+					str(e),
+					_("Sign-in settings unchanged"),
+					style=wx.OK | wx.ICON_INFORMATION,
+					parent=self,
+				)
+			except (OSError, RuntimeError) as e:
+				log.warning("Could not change login screen autostart", exc_info=True)
+				gui.messageBox(
+					str(e),
+					# Translators: The title of a dialog when changing login screen settings fails.
+					_("Error changing sign-in settings"),
+					style=wx.OK | wx.ICON_ERROR,
+					parent=self,
+				)
+				raise ValueError("Sign-in settings were not saved") from e
 
 	def postSave(self):
 		if self.oldLanguage != config.conf["general"]["language"]:

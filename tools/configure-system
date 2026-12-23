@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Configure Linda's keyboard helper after a native installation."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+
+def run(*args: str) -> None:
+	print("Linda system configuration:", " ".join(args), flush=True)
+	subprocess.run(args, check=True)
+
+
+def checkConflicts() -> None:
+	conflicts = (
+		Path("/etc/systemd/system/linda-keyd.service"),
+		Path("/usr/local/lib/systemd/system/linda-keyd.service"),
+		Path("/usr/local/share/polkit-1/actions/io.github.mudb0y.linda.keyd.policy"),
+	)
+
+	for path in conflicts:
+		if (
+			path == Path("/etc/systemd/system/linda-keyd.service")
+			and path.is_symlink()
+			and path.resolve() == Path("/usr/lib/systemd/system/linda-keyd.service").resolve()
+		):
+			continue
+		if path.exists() or path.is_symlink():
+			raise RuntimeError(
+				f"Conflicting system integration file: {path}. "
+				"Resolve the conflicting installation before configuring Linda. "
+				"No conflicting files have been removed."
+			)
+
+
+def main() -> None:
+	# Package builds must never configure the build host.
+	if os.environ.get("DESTDIR"):
+		print("Linda: skipping system configuration for staged installation.")
+		return
+
+	prefix = Path(sys.argv[1])
+	if prefix != Path("/usr"):
+		raise RuntimeError("Automatic system configuration requires --prefix=/usr.")
+
+	if os.geteuid() != 0:
+		raise RuntimeError("System configuration requires root privileges.")
+
+	if not Path("/run/systemd/system").is_dir():
+		raise RuntimeError("System configuration requires running systemd.")
+
+	checkConflicts()
+
+	selinux = Path("/sys/fs/selinux/enforce").exists()
+	needsUinput = not Path("/dev/uinput").exists()
+	commands = ["systemctl", "systemd-sysusers"]
+	if needsUinput:
+		commands.append("modprobe")
+	if selinux:
+		commands.extend(("semodule", "restorecon"))
+
+	for command in commands:
+		if shutil.which(command) is None:
+			raise RuntimeError(f"System configuration requires {command}.")
+
+	if "--validate-only" in sys.argv[2:]:
+		print("Linda: system installation validation passed.")
+		return
+
+	policy = prefix / "share/polkit-1/actions/io.github.mudb0y.linda.keyd.policy"
+	unit = prefix / "lib/systemd/system/linda-keyd.service"
+	sysusers = prefix / "lib/sysusers.d/linda-keyd.conf"
+	selinuxPolicy = prefix / "share/selinux/packages/linda-keyd.cil"
+
+	modules = prefix / "lib/modules-load.d/linda-keyd.conf"
+	executable = Path(sys.argv[2])
+
+	for path in (policy, unit, sysusers, selinuxPolicy, modules, executable):
+		if not path.is_file():
+			raise RuntimeError(f"Missing installed file: {path}")
+
+	if selinux:
+		run(
+			"restorecon",
+			"-v",
+			str(policy),
+			str(unit),
+			str(sysusers),
+			str(selinuxPolicy),
+			str(modules),
+			str(executable),
+		)
+
+		run("semodule", "-i", str(selinuxPolicy))
+
+	run("systemd-sysusers", str(sysusers))
+
+	if needsUinput:
+		run("modprobe", "uinput")
+
+	run("systemctl", "daemon-reload")
+	run("systemctl", "try-restart", "polkit.service")
+
+	print("Linda system configuration completed.")
+	print("The keyboard helper has not been started or restarted.")
+	print("For a first installation:")
+	print("  sudo systemctl enable --now linda-keyd.service")
+	print("For an update, when safe to interrupt keyboard capture:")
+	print("  sudo systemctl try-restart linda-keyd.service")
+
+
+if __name__ == "__main__":
+	try:
+		main()
+	except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
+		sys.exit(f"Linda system configuration failed: {error}")

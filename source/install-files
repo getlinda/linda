@@ -379,6 +379,7 @@ linuxPlatform/keys/x11.py
 linuxPlatform/launcher.py
 linuxPlatform/logSupport.py
 linuxPlatform/logView.py
+linuxPlatform/loginScreen.py
 linuxPlatform/menuWindow.py
 linuxPlatform/messageSounds.py
 linuxPlatform/modalDialogs.py

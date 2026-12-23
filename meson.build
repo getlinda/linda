@@ -29,6 +29,15 @@ libraries = ['libnvdaVbuf.so', 'libpwsink.so', 'libbre_vbuf.so']
 # The key capture helper runs as a system service independently of the screen reader.
 helper = 'linda-keyd'
 
+if get_option('configure_system')
+  if not get_option('keyd_service')
+    error('-Dconfigure_system=true requires -Dkeyd_service=true')
+  endif
+  if prefix != '/usr' or get_option('datadir') != 'share'
+    error('Automatic system configuration requires --prefix=/usr --datadir=share')
+  endif
+endif
+
 if get_option('program')
   # The interpreter the build runs and probes is the one the installed command starts, so that the
   # modules found here are the ones Linda imports.
@@ -192,6 +201,14 @@ if get_option('keyd_service')
   install_data('linux/keyd/linda-keyd.cil',
     install_dir: get_option('datadir') / 'selinux' / 'packages',
   )
+
+  if get_option('configure_system')
+    meson.add_install_script(
+      python, '-I', '-B', src / 'tools' / 'configure-system',
+      prefix,
+      pkglibexecdir / helper,
+    )
+  endif
 endif
 
 if get_option('program')
@@ -578,6 +595,10 @@ mathcat.SetRulesDir(sys.argv[3])
     )
     has_pytest = run_command(python, '-c', 'import pytest', check: false).returncode() == 0
     if has_pytest
+      test('Native system configuration', rig,
+        args: [python.full_path(), '-m', 'pytest', '-q', files('tests/linux/test_configureSystem.py')],
+        env: build_env, workdir: src, suite: 'linux-unit',
+      )
       test('Linux harness', rig,
         args: [python.full_path(), '-m', 'pytest', '-q', files('tests/linux/test_harness.py')],
         env: build_env, depends: docs_targets + native_targets + catalogues + cldr_targets,
@@ -615,7 +636,7 @@ endif
 ruff = find_program('ruff', required: false)
 if ruff.found()
   # As the dev shell checks the tree, with the scripts in tools/, which have no .py suffix.
-  tools = ['tools/build-artifacts', 'tools/install-tree']
+  tools = ['tools/build-artifacts', 'tools/install-tree', 'tools/configure-system']
   if fs.is_file(src / 'tests/linux/rig-build-mounts')
     tools += ['tests/linux/rig-build-mounts']
   endif

@@ -483,6 +483,24 @@ def test_loginScreenIsTheSecureDesktop(tmp_path):
 	assert done.value == [True, False]
 
 
+def test_setAutoStartOnLogonScreenCallsLoginScreen(tmp_path):
+	done = run(
+		tmp_path,
+		"""
+		import easeOfAccess
+		from linuxPlatform import loginScreen
+
+		calls = []
+		loginScreen.setEnabled = lambda enable, root="/": calls.append(enable)
+		easeOfAccess.setAutoStart(easeOfAccess.AutoStartContext.ON_LOGON_SCREEN, True)
+		easeOfAccess.setAutoStart(easeOfAccess.AutoStartContext.ON_LOGON_SCREEN, False)
+		result = calls
+		""",
+	)
+	done.assertClean()
+	assert done.value == [True, False]
+
+
 def test_execAndPumpWaitsForItsWork(tmp_path):
 	done = run(
 		tmp_path,
@@ -1104,3 +1122,111 @@ def test_desktopEntryExecQuotesAsTheSpecificationSays(tmp_path):
 		'"/a\\\\"b\\\\$c\\\\`d\\\\\\\\e"',
 		"/100%%/linda",
 	]
+
+
+def test_secureGreeterLoadsReadOnlySpeechSettings(tmp_path):
+	snapshot = tmp_path / "systemConfig"
+	snapshot.mkdir()
+	(snapshot / "nvda.ini").write_text("schemaVersion = 25\n[speech]\nsynth = openevv\n", encoding="utf-8")
+	snapshot.chmod(0o555)
+	done = run(
+		tmp_path,
+		"""
+		from linuxPlatform import xdg
+		globalVars.appArgs.secure = True
+		globalVars.appArgs.configPath, _temporary = xdg.greeterConfigDir()
+		config = startConfig()
+		result = config.conf["speech"]["synth"]
+		""",
+		env={"XDG_SESSION_CLASS": "greeter", "LINDA_SYSTEM_CONFIG_DIR": str(snapshot)},
+	)
+	done.assertClean()
+	assert done.value == "openevv"
+	assert os.listdir(snapshot) == ["nvda.ini"]
+
+
+def test_loginCopyDialogPassesSelectionAndAnnouncesProgress(tmp_path):
+	done = run(
+		tmp_path,
+		"""
+		config = startCore()
+		import wx
+		import gui
+		from gui import settingsDialogs
+		import ui
+
+		app = wx.App()
+		parent = wx.Frame(None)
+		result = []
+		config.setSystemConfigToCurrentConfig = lambda groups, *, addonsToCopy=(): result.append(list(groups))
+		ui.message = lambda message: result.append(message)
+		gui.messageBox = lambda message, *a, **kw: result.append(message)
+		def choose():
+			dialog = next(w for w in wx.GetTopLevelWindows() if isinstance(w, wx.Dialog))
+			boxes = [child for child in dialog.GetChildren() if isinstance(child, wx.CheckBox)]
+			for index, box in enumerate(boxes):
+				box.SetValue(index == 0)
+			dialog.EndModal(wx.ID_OK)
+		wx.CallAfter(choose)
+		settingsDialogs.GeneralSettingsPanel.onCopySettings(parent, None)
+		parent.Destroy()
+		""",
+		env=xdgEnv(tmp_path),
+	)
+	done.assertClean()
+	assert done.value[0].startswith("Copying settings")
+	assert done.value[1] == ["speech"]
+	assert done.value[2].startswith("Settings copied successfully")
+
+
+def test_onlyNewLightdmRegistrationRequestsRestart(tmp_path):
+	done = run(
+		tmp_path,
+		"""
+		config = startConfig()
+		from linuxPlatform import loginScreen
+		changes = []
+		loginScreen.isEnabled = lambda: bool(changes and changes[-1])
+		loginScreen.setEnabled = changes.append
+		loginScreen.detectDisplayManagers = lambda: ["lightdm"]
+		result = [config.setStartOnLogonScreen(value) for value in (True, True, False)]
+		loginScreen.detectDisplayManagers = lambda: ["gdm"]
+		result.extend([config.setStartOnLogonScreen(True), changes])
+		""",
+		env=xdgEnv(tmp_path),
+	)
+	done.assertClean()
+	assert done.value == [True, False, False, False, [True, False, True]]
+
+
+def test_cancellingSignInAuthorizationStillSavesOtherPreferences(tmp_path):
+	done = run(
+		tmp_path,
+		"""
+		from unittest.mock import Mock
+		config = startCore()
+		import gui
+		from gui import settingsDialogs
+		import languageHandler
+
+		panel = Mock()
+		panel.startAfterLogonCheckBox.IsEnabled.return_value = False
+		panel.startOnLogonScreenCheckBox.GetValue.return_value = True
+		panel.playStartAndExitSoundsCheckBox.IsChecked.return_value = False
+		panel.saveOnExitCheckBox.IsChecked.return_value = True
+		panel.askToExitCheckBox.IsChecked.return_value = True
+		panel.languageNames = [("en", "English")]
+		panel.languageList.GetSelection.return_value = 0
+		languageHandler.isLanguageForced = lambda: True
+		config.getStartOnLogonScreen = lambda: False
+		config.setStartOnLogonScreen = Mock(side_effect=PermissionError("Cancelled"))
+		gui.messageBox = Mock()
+		settingsDialogs.GeneralSettingsPanel.onSave(panel)
+		panel.startOnLogonScreenCheckBox.SetValue.assert_called_once_with(False)
+		gui.messageBox.assert_called_once()
+		result = config.conf["general"]["playStartAndExitSounds"]
+		""",
+		env=xdgEnv(tmp_path),
+	)
+	done.assertClean()
+	assert done.value is False

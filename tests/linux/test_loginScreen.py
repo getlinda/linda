@@ -137,3 +137,31 @@ def test_refuseUntrustedInterpreterBeforeRegistration(monkeypatch: pytest.Monkey
 	monkeypatch.setattr(loginScreen, "_trustedPath", lambda path: path != Path(loginScreen.sys.executable))
 	with pytest.raises(loginScreen.LoginScreenError, match="interpreter"):
 		loginScreen._checkInstalledRuntime()
+
+
+def test_disableSlickAutoOrcaWritesFalseOnlyWhenTrue(monkeypatch: pytest.MonkeyPatch) -> None:
+	calls = []
+	monkeypatch.setattr(loginScreen.os.path, "isdir", lambda path: path == "/var/lib/lightdm")
+	monkeypatch.setattr(loginScreen.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+	def fakeRun(command, **kwargs):
+		calls.append(command)
+		if "dconf read" in command[-1]:
+			return subprocess.CompletedProcess(command, 0, stdout="true\n", stderr="")
+		return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+	monkeypatch.setattr(loginScreen.subprocess, "run", fakeRun)
+	loginScreen._disableSlickAutoOrca()
+	assert len(calls) == 2
+	assert "dconf write /x/dm/slick-greeter/screen-reader false" in calls[1][-1]
+
+	calls.clear()
+	monkeypatch.setattr(
+		loginScreen.subprocess,
+		"run",
+		lambda command, **kwargs: (
+			calls.append(command) or subprocess.CompletedProcess(command, 0, stdout="false\n", stderr="")
+		),
+	)
+	loginScreen._disableSlickAutoOrca()
+	assert len(calls) == 1

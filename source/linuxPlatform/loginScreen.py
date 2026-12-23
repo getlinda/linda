@@ -189,6 +189,41 @@ exec "$@"
 	)
 
 
+def _disableSlickAutoOrca() -> None:
+	"""Disable Slick Greeter's auto-launched Orca in lightdm's dconf while keeping Super+Alt+S."""
+	if not (
+		os.path.isdir("/var/lib/lightdm")
+		and shutil.which("dconf")
+		and shutil.which("dbus-run-session")
+		and shutil.which("su")
+	):
+		return
+	try:
+		current = subprocess.run(
+			["su", "-s", "/bin/sh", "lightdm", "-c", "dconf read /x/dm/slick-greeter/screen-reader"],
+			stdin=subprocess.DEVNULL,
+			capture_output=True,
+			text=True,
+			check=False,
+		)
+		if current.returncode == 0 and current.stdout.strip() == "true":
+			subprocess.run(
+				[
+					"su",
+					"-s",
+					"/bin/sh",
+					"lightdm",
+					"-c",
+					"dbus-run-session -- dconf write /x/dm/slick-greeter/screen-reader false",
+				],
+				stdin=subprocess.DEVNULL,
+				capture_output=True,
+				check=False,
+			)
+	except OSError:
+		pass
+
+
 def _configureLightdm(enable: bool, root: str) -> None:
 	dmDropin = _rootPath(root, _LIGHTDM_CONF_DROPIN)
 	wrapper = _rootPath(root, _GREETER_WRAPPER)
@@ -200,6 +235,8 @@ def _configureLightdm(enable: bool, root: str) -> None:
 		# under an older cached wrapper can always start Orca, even while Linda is alive.
 		_writeFile(orcaShim, _ORCA_PASSTHROUGH_SHIM, mode=0o755)
 		_writeFile(dmDropin, f"[Seat:*]\ngreeter-wrapper=/{_GREETER_WRAPPER}\n")
+		if root == "/":
+			_disableSlickAutoOrca()
 	else:
 		if os.path.exists(wrapper) or os.path.exists(dmDropin):
 			_writeFile(wrapper, _lightdmWrapper(None), mode=0o755)

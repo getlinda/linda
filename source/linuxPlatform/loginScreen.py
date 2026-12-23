@@ -315,7 +315,12 @@ def _refreshLocal(root: str = "/") -> None:
 	"""Refresh recognized older registrations without enabling disabled greeters."""
 	if root == "/":
 		_checkInstalledRuntime()
-	for dm in detectDisplayManagers(root):
+	dms = detectDisplayManagers(root)
+	if "gdm" in dms and _nativeGdmEnabled(root) and _needsRefresh("gdm", root):
+		raise LoginScreenError(
+			"Disable the native GNOME login screen integration before refreshing experimental GDM sign-in."
+		)
+	for dm in dms:
 		if not _needsRefresh(dm, root):
 			continue
 		if dm == "lightdm":
@@ -456,6 +461,11 @@ def _checkInstalledRuntime() -> None:
 		)
 
 
+def _nativeGdmEnabled(root: str) -> bool:
+	"""Whether the upstream GNOME login integration is enabled."""
+	return os.path.lexists(_rootPath(root, "etc/linda-gdm-enabled"))
+
+
 def _applyLocalEnabled(enable: bool, root: str = "/") -> None:
 	if enable and root == "/":
 		_checkInstalledRuntime()
@@ -463,6 +473,10 @@ def _applyLocalEnabled(enable: bool, root: str = "/") -> None:
 	if not dms:
 		raise LoginScreenError(
 			"No supported display manager (LightDM, GDM, SDDM, or Plasma Login Manager) was detected."
+		)
+	if enable and "gdm" in dms and _nativeGdmEnabled(root):
+		raise LoginScreenError(
+			"Disable Start Linda at the GNOME login screen before enabling experimental GDM sign-in."
 		)
 	for dm in dms:
 		if dm == "lightdm":

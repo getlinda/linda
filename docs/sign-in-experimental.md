@@ -27,6 +27,21 @@ in administrator-controlled locations.
 Keep another working way to sign in while testing. Do not remove
 your existing fallback screen reader.
 
+## Coexistence with native GNOME login support
+
+On systems offering the native GNOME login screen setting, choose
+either that integration or experimental sign-in accessibility.
+The experimental integration supports copied settings and approved
+add-ons.
+
+Disable the currently enabled integration and apply that change
+before enabling the other. Save your work and restart before
+testing the new configuration.
+
+Existing administrator-created overrides of the GDM service may
+require manual review. Linda does not automatically remove them
+when enabling native GNOME login support.
+
 ## Enable Linda during sign-in
 
 1. Choose your preferred synthesizer and save your configuration

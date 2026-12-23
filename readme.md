@@ -49,6 +49,7 @@ To keep the `linda` command in your Nix profile, run `nix profile install github
 * [Setup for Debian, Ubuntu and Mint](docs/installation.md#debian-ubuntu-and-linux-mint), [Fedora](docs/installation.md#fedora), [Arch](docs/installation.md#arch-linux-and-derivatives) and [openSUSE Tumbleweed](docs/installation.md#opensuse-tumbleweed)
 * [Install, update or remove Linda](docs/installation.md#install-update-or-remove-linda)
 * [Start at sign-in, including MATE and sway](docs/installation.md#start-linda-when-you-sign-in)
+* [Experimental login screen accessibility](docs/sign-in-experimental.md)
 * [Connect a braille display](docs/installation.md#braille)
 
 ### Starting Linda at the GNOME login screen

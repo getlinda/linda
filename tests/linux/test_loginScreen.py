@@ -625,3 +625,94 @@ def test_sddmDoesNotRequireAddonMigration(tmp_path):
 	original = unit.read_text()
 	loginScreen.refresh(root)
 	assert unit.read_text() == original
+
+
+def test_nativeGdmPreventsExperimentalRegistration(tmp_path):
+	root = str(tmp_path)
+	(tmp_path / "etc/gdm").mkdir(parents=True)
+	installReader(tmp_path)
+
+	flag = tmp_path / "etc/linda-gdm-enabled"
+	flag.touch()
+
+	with pytest.raises(loginScreen.LoginScreenError, match="GNOME login screen"):
+		loginScreen.setEnabled(True, root=root)
+
+	unit = tmp_path / "etc/systemd/user/linda-gdm.service"
+	assert not unit.exists()
+
+	loginScreen.setEnabled(False, root=root)
+	assert flag.exists()
+
+	flag.unlink()
+	loginScreen.setEnabled(True, root=root)
+	assert unit.is_file()
+	assert loginScreen.isEnabled(root)
+
+
+def test_nativeGdmPreventsExperimentalRefresh(tmp_path):
+	root = str(tmp_path)
+	(tmp_path / "etc/gdm").mkdir(parents=True)
+	installReader(tmp_path)
+	loginScreen.setEnabled(True, root=root)
+
+	unit = tmp_path / "etc/systemd/user/linda-gdm.service"
+	legacy = unit.read_text().replace(" --secure", " --secure --disable-addons")
+	unit.write_text(legacy)
+
+	flag = tmp_path / "etc/linda-gdm-enabled"
+	flag.touch()
+
+	with pytest.raises(loginScreen.LoginScreenError, match="native GNOME"):
+		loginScreen.refresh(root)
+
+	assert unit.read_text() == legacy
+	assert flag.exists()
+
+
+def test_nativeGdmLauncherRejectsExperimentalRegistration(tmp_path, monkeypatch):
+	import sys
+
+	template = Path(__file__).resolve().parents[2] / "linux/gdm/launch.py.in"
+	source = template.read_text()
+
+	for name, value in {
+		"PYTHON": repr(sys.executable),
+		"APP": repr(str(tmp_path)),
+		"IMPORTS": "[]",
+		"RESOURCES": "[]",
+	}.items():
+		source = source.replace(f"@{name}@", value)
+
+	import runpy
+
+	rendered = tmp_path / "launch.py"
+	rendered.write_text(source)
+	namespace = runpy.run_path(str(rendered))["main"].__globals__
+
+	flag = tmp_path / "native-enabled"
+	customUnit = tmp_path / "experimental.service"
+	customUnit.touch()
+
+	namespace["FLAG"] = flag
+	namespace["EXPERIMENTAL_GDM_PATHS"] = (customUnit,)
+
+	monkeypatch.setattr(os, "geteuid", lambda: 0)
+	monkeypatch.setattr(sys, "argv", ["launch.py", "--enable"])
+
+	with pytest.raises(SystemExit, match="Disable experimental GDM"):
+		namespace["main"]()
+
+	assert not flag.exists()
+
+	# Even a stale native flag must not start another reader.
+	flag.touch()
+	monkeypatch.setattr(sys, "argv", ["launch.py"])
+	namespace["main"]()
+
+	# Disabling the native integration must remain possible.
+	monkeypatch.setattr(sys, "argv", ["launch.py", "--disable"])
+	namespace["main"]()
+
+	assert not flag.exists()
+	assert customUnit.exists()

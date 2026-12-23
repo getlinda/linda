@@ -174,3 +174,44 @@ def environmentFacts() -> list[str]:
 		f"{name}={value}" if (value := _variable(name)) is not None else f"{name} is not set."
 		for name in FACT_VARIABLES
 	]
+
+
+def sddmDisplayEnvironment(proc: str = "/proc") -> dict[str, str] | None:
+	"""SDDM creates the display after starting its user manager. Join only its marked greeter."""
+	allowed = {
+		"DISPLAY",
+		"WAYLAND_DISPLAY",
+		"XAUTHORITY",
+		"XDG_SESSION_TYPE",
+		"XDG_SESSION_ID",
+		"XDG_SEAT",
+		"DBUS_SESSION_BUS_ADDRESS",
+		"AT_SPI_BUS_ADDRESS",
+	}
+	for pid in os.listdir(proc):
+		if not pid.isdecimal():
+			continue
+		process = os.path.join(proc, pid)
+		try:
+			if os.stat(process).st_uid != os.getuid():
+				continue
+			if os.path.basename(os.readlink(os.path.join(process, "exe"))) not in (
+				"sddm-greeter",
+				"sddm-greeter-qt6",
+				"sddm-greeter-qt5",
+			):
+				continue
+			with open(os.path.join(process, "environ"), "rb") as handle:
+				entries = handle.read().split(b"\0")
+		except OSError:
+			continue
+		if b"LINDA_SDDM_GREETER=1" not in entries:
+			continue
+		values = {}
+		for entry in entries:
+			key, _, value = os.fsdecode(entry).partition("=")
+			if key in allowed and value:
+				values[key] = value
+		if "DISPLAY" in values or "WAYLAND_DISPLAY" in values:
+			return values
+	return None

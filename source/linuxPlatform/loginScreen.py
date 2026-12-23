@@ -239,7 +239,6 @@ if [ -x {command} ]; then
     {command} --secure --disable-addons </dev/null &
     reader=$!
     export LINDA_GREETER_PID=$reader
-    export PATH="/etc/linda/greeter-bin:$PATH"
     trap 'kill "$reader" 2>/dev/null || :' EXIT
     trap 'exit 143' TERM
     "$@"
@@ -250,6 +249,24 @@ exec "$@"
 	)
 
 
+_ORCA_PASSTHROUGH_SHIM = """#!/bin/sh
+# Never block the greeter's own reader recovery, even while Linda is still running.
+case "$0" in
+    */*) shim_dir=${0%/*} ;;
+    *) shim_dir= ;;
+esac
+new_path=
+old_ifs=$IFS
+IFS=:
+for dir in $PATH; do
+    [ -n "$shim_dir" ] && [ "$dir" = "$shim_dir" ] && continue
+    new_path=${new_path:+$new_path:}$dir
+done
+IFS=$old_ifs
+PATH=$new_path exec orca "$@"
+"""
+
+
 def _configureLightdm(enable: bool, root: str) -> None:
 	dmDropin = _rootPath(root, _LIGHTDM_CONF_DROPIN)
 	wrapper = _rootPath(root, _GREETER_WRAPPER)
@@ -257,14 +274,9 @@ def _configureLightdm(enable: bool, root: str) -> None:
 	if enable:
 		command = _readerCommand(root)
 		_writeFile(wrapper, _lightdmWrapper(command), mode=0o755)
-		# Slick may independently request "orca --replace". Avoid double speech,
-		# but leave its original reader available if Linda has already exited.
-		_writeFile(
-			orcaShim,
-			'#!/bin/sh\nkill -0 "$LINDA_GREETER_PID" 2>/dev/null && exit 0\n'
-			'PATH=${PATH#*:}\nexec orca "$@"\n',
-			mode=0o755,
-		)
+		# Keep a pass-through shim at the legacy path so a greeter still running
+		# under an older cached wrapper can always start Orca, even while Linda is alive.
+		_writeFile(orcaShim, _ORCA_PASSTHROUGH_SHIM, mode=0o755)
 		_writeFile(dmDropin, f"[Seat:*]\ngreeter-wrapper=/{_GREETER_WRAPPER}\n")
 	else:
 		if os.path.exists(wrapper) or os.path.exists(dmDropin):

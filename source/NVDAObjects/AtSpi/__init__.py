@@ -1540,8 +1540,8 @@ class DesktopNotification(Notification, AtSpi):
 
 	def event_alert(self) -> None:
 		import config
-		import ui
 		import notificationHistory
+		import ui
 
 		text = self.notificationText
 		spoken = (self.node.key, text)

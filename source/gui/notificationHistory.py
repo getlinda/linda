@@ -1,20 +1,25 @@
 # A part of Linda.
 """Accessible desktop notification history dialog."""
 
-import wx
+from threading import Event
+
 import api
-import gui
 import notificationHistory
+import wx
+
+import gui
 
 
 class NotificationHistoryDialog(wx.Dialog):
-
 	def __init__(self, parent):
 		super().__init__(
 			parent,
 			title=_("Notification History"),
 			style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER,
 		)
+
+		self._actionPending = False
+		self._actionCancelled = Event()
 
 		mainSizer = wx.BoxSizer(wx.VERTICAL)
 
@@ -37,6 +42,7 @@ class NotificationHistoryDialog(wx.Dialog):
 		buttonSizer = wx.BoxSizer(wx.HORIZONTAL)
 
 		activateButton = wx.Button(self, label=_("&Activate"))
+		self._activateButton = activateButton
 		copyButton = wx.Button(self, label=_("&Copy"))
 		clearButton = wx.Button(self, label=_("C&lear History"))
 		closeButton = wx.Button(self, wx.ID_CANCEL, _("Close"))
@@ -89,6 +95,9 @@ class NotificationHistoryDialog(wx.Dialog):
 		return None
 
 	def onActivate(self, event):
+		if self._actionPending:
+			return
+
 		entry = self.getSelected()
 		if entry is None:
 			return
@@ -97,8 +106,7 @@ class NotificationHistoryDialog(wx.Dialog):
 
 		if not actions:
 			wx.MessageBox(
-				_("This notification has no available actions. "
-				  "It may have expired."),
+				_("This notification has no available actions. It may have expired."),
 				_("Notification History"),
 				wx.OK | wx.ICON_INFORMATION,
 				self,
@@ -112,7 +120,7 @@ class NotificationHistoryDialog(wx.Dialog):
 				self,
 				_("Choose a notification action."),
 				_("Notification Actions"),
-				[action[2] for action in actions],
+				[action.label for action in actions],
 			)
 			try:
 				if chooser.ShowModal() != wx.ID_OK:
@@ -121,7 +129,30 @@ class NotificationHistoryDialog(wx.Dialog):
 			finally:
 				chooser.Destroy()
 
-		if notificationHistory.activateAction(actions[index]):
+		if not 0 <= index < len(actions):
+			return
+
+		self._actionPending = True
+		self._activateButton.Disable()
+
+		notificationHistory.activateActionAsync(
+			actions[index],
+			self._actionCompleted,
+			wx.CallAfter,
+			cancelled=self._actionCancelled,
+		)
+
+	def _actionCompleted(self, success):
+		if self._actionCancelled.is_set():
+			return
+
+		self._actionPending = False
+		self._activateButton.Enable()
+
+		if notificationHistory.isLocked():
+			return
+
+		if success:
 			self.EndModal(wx.ID_OK)
 		else:
 			wx.MessageBox(
@@ -137,15 +168,19 @@ class NotificationHistoryDialog(wx.Dialog):
 			api.copyToClip(entry.text, notify=True)
 
 	def onClear(self, event):
-		if wx.MessageBox(
-			_("Clear all notification history?"),
-			_("Notification History"),
-			wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
-			self,
-		) == wx.YES:
+		if (
+			wx.MessageBox(
+				_("Clear all notification history?"),
+				_("Notification History"),
+				wx.YES_NO | wx.NO_DEFAULT | wx.ICON_QUESTION,
+				self,
+			)
+			== wx.YES
+		):
 			notificationHistory.clear()
 			self.EndModal(wx.ID_OK)
 			import ui
+
 			wx.CallAfter(ui.message, _("No notifications"))
 
 
@@ -160,6 +195,7 @@ def show():
 
 	if not notificationHistory.getNotifications():
 		import ui
+
 		ui.message(_("No notifications"))
 		return
 
@@ -171,5 +207,6 @@ def show():
 		dialog.ShowModal()
 	finally:
 		if dialog is not None:
+			dialog._actionCancelled.set()
 			dialog.Destroy()
 		_dialogOpen = False

@@ -5218,12 +5218,10 @@ class GlobalCommands(ScriptableObject):
 		lastSpeechText = CHUNK_SEPARATOR.join(item for item in lastSpeech[0] if isinstance(item, str))
 		api.copyToClip(lastSpeechText, notify=True)
 
-
-
 	@script(
 		description=_("Opens the desktop notification history."),
 		category=_("Notification History"),
-		gesture="kb:NVDA+shift+n",
+		gesture="kb:NVDA+control+shift+n",
 		speakOnDemand=True,
 	)
 	def script_notificationHistory(self, gesture: "inputCore.InputGesture") -> None:

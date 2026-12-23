@@ -4,14 +4,15 @@
 
 """Desktop notification history."""
 
+import time
 from collections import deque
 from dataclasses import dataclass
-import time
+from threading import Event, Lock, RLock, Thread
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-	from NVDAObjects import NVDAObject
 	from linuxPlatform.plasmaNotifications import NativeNotification
+	from NVDAObjects import NVDAObject
 
 
 MAX_NOTIFICATIONS = 100
@@ -28,12 +29,15 @@ _history: deque[NotificationEntry] = deque(
 	maxlen=MAX_NOTIFICATIONS,
 )
 _current: NotificationEntry | None = None
+_historyLock = RLock()
+_nativeActionLock = Lock()
 
 
 def isLocked() -> bool:
+	from linuxPlatform import sessionLock
 	from winAPI.sessionTracking import isLockScreenModeActive
 
-	return isLockScreenModeActive()
+	return sessionLock.isLocked() or isLockScreenModeActive()
 
 
 def addNotification(
@@ -43,25 +47,33 @@ def addNotification(
 	"""Retain a desktop notification for later review."""
 	if isLocked() or not text.strip():
 		return
-	_history.append(
-		NotificationEntry(
-			text=text,
-			timestamp=time.time(),
-			source=source,
-		),
-	)
+	with _historyLock:
+		_history.append(
+			NotificationEntry(
+				text=text,
+				timestamp=time.time(),
+				source=source,
+			),
+		)
 
 
 def getNotifications() -> list[NotificationEntry]:
 	"""Return notifications in newest-first order."""
-	return [] if isLocked() else list(reversed(_history))
+	with _historyLock:
+		return [] if isLocked() else list(reversed(_history))
 
 
 def clear() -> None:
 	"""Clear the notification history."""
 	global _current
-	_history.clear()
-	_current = None
+	with _historyLock:
+		_history.clear()
+		_current = None
+
+
+def _containsEntry(entry: NotificationEntry) -> bool:
+	with _historyLock:
+		return entry in _history
 
 
 def formatAge(entry: NotificationEntry) -> str:
@@ -70,44 +82,53 @@ def formatAge(entry: NotificationEntry) -> str:
 	seconds = max(0, int(time.time() - entry.timestamp))
 
 	if seconds < 60:
-		return ngettext(
-			"%d second ago",
-			"%d seconds ago",
-			seconds,
-		) % seconds
+		return (
+			ngettext(
+				"%d second ago",
+				"%d seconds ago",
+				seconds,
+			)
+			% seconds
+		)
 
 	minutes = seconds // 60
 	if minutes < 60:
-		return ngettext(
-			"%d minute ago",
-			"%d minutes ago",
-			minutes,
-		) % minutes
+		return (
+			ngettext(
+				"%d minute ago",
+				"%d minutes ago",
+				minutes,
+			)
+			% minutes
+		)
 
 	hours = minutes // 60
 	if hours < 24:
-		return ngettext(
-			"%d hour ago",
-			"%d hours ago",
-			hours,
-		) % hours
+		return (
+			ngettext(
+				"%d hour ago",
+				"%d hours ago",
+				hours,
+			)
+			% hours
+		)
 
 	days = hours // 24
-	return ngettext(
-		"%d day ago",
-		"%d days ago",
-		days,
-	) % days
+	return (
+		ngettext(
+			"%d day ago",
+			"%d days ago",
+			days,
+		)
+		% days
+	)
 
 
 def _present(entry: NotificationEntry) -> None:
 	import ui
 
 	ui.message(
-		"{text}, {age}".format(
-			text=entry.text,
-			age=formatAge(entry),
-		),
+		f"{entry.text}, {formatAge(entry)}",
 	)
 
 
@@ -162,18 +183,47 @@ def _move(step: int) -> None:
 	_present(_current)
 
 
-def getActions(entry: NotificationEntry) -> list:
+@dataclass(frozen=True, eq=False)
+class NotificationAction:
+	"""An action as presented to the user for a particular notification."""
+
+	entry: NotificationEntry
+	target: "NVDAObject | NativeNotification"
+	index: int | str | None
+	label: str
+	actionName: str | None = None
+	nodeKey: tuple[str, str] | None = None
+
+
+def getActions(entry: NotificationEntry) -> list[NotificationAction]:
 	"""Discover actions still available on a notification."""
 	from logHandler import log
 
-	if isLocked():
+	if isLocked() or not _containsEntry(entry):
 		return []
 
-	customActions = getattr(
-		entry.source, "getNotificationActions", None
-	)
+	customActions = getattr(entry.source, "getNotificationActions", None)
 	if callable(customActions):
-		return customActions()
+		actions = []
+		try:
+			for obj, index, label in customActions():
+				if isinstance(index, int):
+					# Plasma can return fresh AT-SPI object wrappers.
+					name = obj.getActionName(index)
+					if not name or (obj.name or name) != label:
+						continue
+
+					actions.append(NotificationAction(entry, obj, index, label, name, obj.node.key))
+				else:
+					actions.append(NotificationAction(entry, obj, index, label))
+		except Exception:  # noqa: BLE001
+			log.debugWarning(
+				"Unable to inspect custom notification actions",
+				exc_info=True,
+			)
+			return []
+
+		return actions
 
 	actions = []
 	stack = [entry.source] if entry.source is not None else []
@@ -194,15 +244,12 @@ def getActions(entry: NotificationEntry) -> list:
 				label = obj.name or name
 				if not name:
 					continue
-				if any(
-					word in (name + " " + label).lower()
-					for word in ("dismiss", "close", "cancel")
-				):
+				if any(word in (name + " " + label).lower() for word in ("dismiss", "close", "cancel")):
 					continue
-				actions.append((obj, index, label))
+				actions.append(NotificationAction(entry, obj, index, label, name, key))
 
 			stack.extend(reversed(obj.children))
-		except Exception:
+		except Exception:  # noqa: BLE001
 			log.debugWarning(
 				"Unable to inspect notification action",
 				exc_info=True,
@@ -211,20 +258,118 @@ def getActions(entry: NotificationEntry) -> list:
 	return actions
 
 
-def activateAction(action: tuple) -> bool:
-	"""Invoke an action on a notification that is still available."""
+def _matchingAction(action: NotificationAction) -> NotificationAction | None:
+	matches = [
+		current
+		for current in getActions(action.entry)
+		if current.index == action.index
+		and current.label == action.label
+		and current.actionName == action.actionName
+		and current.nodeKey == action.nodeKey
+		and (action.nodeKey is not None or current.target is action.target)
+	]
+	return matches[0] if len(matches) == 1 else None
+
+
+def activateAction(
+	action: NotificationAction,
+	*,
+	cancelled: Event | None = None,
+) -> bool:
+	"""Invoke only the action that the user originally selected."""
+	from linuxPlatform.plasmaNotifications import NativeNotification
 	from logHandler import log
 
-	if isLocked():
+	def isCancelled():
+		return cancelled is not None and cancelled.is_set()
+
+	def stillAvailable():
+		return (
+			not isCancelled()
+			and not isLocked()
+			and _containsEntry(action.entry)
+			and _matchingAction(action) is not None
+		)
+
+	if isCancelled() or isLocked() or not _containsEntry(action.entry):
 		return False
 
-	obj, index, label = action
 	try:
-		obj.doAction(index)
+		current = _matchingAction(action)
+		if current is None:
+			return False
+
+		if current.nodeKey is not None:
+			if current.target.node.key != current.nodeKey:
+				return False
+
+			name = current.target.getActionName(current.index)
+			label = current.target.name or name
+
+			if name != current.actionName or label != current.label:
+				return False
+
+		if isCancelled() or isLocked() or not _containsEntry(action.entry):
+			return False
+
+		if isinstance(current.target, NativeNotification):
+			current.target.doAction(current.index, validate=stillAvailable)
+		else:
+			current.target.doAction(current.index)
+
 		return True
-	except Exception:
+
+	except Exception:  # noqa: BLE001
 		log.debugWarning(
 			"Notification action failed",
 			exc_info=True,
 		)
 		return False
+
+
+def activateActionAsync(action, complete, schedule, *, cancelled=None):
+	"""Dispatch native actions without blocking Linda's main thread.
+
+	AT-SPI actions remain on the calling thread. Native action
+	completion is posted through the supplied main-thread scheduler.
+	"""
+	from linuxPlatform.plasmaNotifications import NativeNotification
+	from logHandler import log
+
+	if not isinstance(action.target, NativeNotification):
+		complete(activateAction(action, cancelled=cancelled))
+		return None
+
+	if not _nativeActionLock.acquire(blocking=False):
+		complete(False)
+		return None
+
+	def run():
+		result = False
+
+		try:
+			result = activateAction(action, cancelled=cancelled)
+		except Exception:  # noqa: BLE001
+			log.debugWarning(
+				"Native notification action failed",
+				exc_info=True,
+			)
+		finally:
+			_nativeActionLock.release()
+
+		schedule(complete, result)
+
+	worker = Thread(
+		target=run,
+		name="lindaNotificationAction",
+		daemon=True,
+	)
+
+	try:
+		worker.start()
+	except RuntimeError:
+		_nativeActionLock.release()
+		complete(False)
+		return None
+
+	return worker

@@ -16,12 +16,7 @@ class PlasmaNotification(DesktopNotification):
 	"""A Plasma notification with its content exposed as name and description."""
 
 	def _get_notificationText(self) -> str:
-		return " ".join(
-			part.strip()
-			for part in (self.name, self.description)
-			if part and part.strip()
-		)
-
+		return " ".join(part.strip() for part in (self.name, self.description) if part and part.strip())
 
 	def event_alert(self):
 		import config
@@ -36,13 +31,9 @@ class PlasmaNotification(DesktopNotification):
 
 		DesktopNotification._lastSpoken = spoken
 
-		source = plasmaNotifications.matchNotification(
-			self.name, self.description
-		)
+		source = plasmaNotifications.matchNotification(self.name, self.description)
 
-		notificationHistory.addNotification(
-			text, source if source is not None else self
-		)
+		notificationHistory.addNotification(text, source if source is not None else self)
 
 		if config.conf["presentation"]["reportHelpBalloons"]:
 			ui.message(text)
@@ -72,13 +63,11 @@ class PlasmaNotification(DesktopNotification):
 					for index in range(obj.actionCount):
 						name = obj.getActionName(index)
 						if name and name.casefold() == "press":
-							actions.append(
-								(obj, index, obj.name or name)
-							)
+							actions.append((obj, index, obj.name or name))
 							break
 
 				stack.extend(reversed(obj.children))
-			except Exception:
+			except Exception:  # noqa: BLE001
 				log.debugWarning(
 					"Unable to inspect Plasma notification action",
 					exc_info=True,

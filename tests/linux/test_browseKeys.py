@@ -2,9 +2,8 @@
 focus mode, through synchronous grabs on the rig's display, which a slow or stopped NVDA must never
 hold for long.
 
-LINDA_VBUF_LIB=ROOT/engine/target/vbuf/libnvdaVbuf.so \
-LINDA_VBUF_ENGINE=ROOT/engine/target/release/libbre_vbuf.so \
-LINDA_RIG_WM=marco nix develop . -c tests/linux/rig python3 -m pytest -q tests/linux/test_browseKeys.py
+nix develop . -c meson compile -C build
+LINDA_RIG_WM=marco nix develop . -c bash -c 'meson devenv -C build --workdir "$PWD" tests/linux/rig python3 -m pytest -q tests/linux/test_browseKeys.py'
 """
 
 import os
@@ -13,8 +12,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 
+import chromiumSession
 import desktopSession
 import harness
 import pytest
@@ -30,6 +31,7 @@ from keysPage import (
 	_matches,
 	browseConfig,
 	captureMode,
+	commandCount,
 	expect,
 	gtkEntryText,
 	probeHooks,
@@ -38,6 +40,8 @@ from keysPage import (
 	step,
 	waitForCapture,
 )
+from Xlib import XK, X, display
+from Xlib.ext import xinput
 
 #: Seconds the X server held a captured key for before it was replayed without NVDA's answer, as the
 #: key source has it, and how much later a key may arrive than that.
@@ -151,9 +155,9 @@ def test_browseAndFocusModeKeys(desktop: DesktopSession, tmp_path: Path):
 	step(desktop, "h", "Field and link heading level 2")
 	# Space activates the heading, which does nothing to be heard; that NVDA had it, the page not, is
 	# what counts.
-	typed = nvda.text("nvda.log").count("Input: kb(desktop):(typing key)")
+	before = commandCount(tmp_path)
 	desktop.press("space", gap=SETTLE)
-	assert nvda.text("nvda.log").count("Input: kb(desktop):(typing key)") == typed + 1
+	assert commandCount(tmp_path) == before + 1
 	step(desktop, "1", "No next heading at level 1")
 	assert page.log() == ["a", "b"]
 	assert page.field() == "ab"
@@ -189,6 +193,64 @@ def test_browseAndFocusModeKeys(desktop: DesktopSession, tmp_path: Path):
 	# Firefox shows a page the shortcuts it does not reserve before acting on them, as it does with no
 	# screen reader running; once is right.
 	assert page.log() == ["a", "b", "h", "Control+l"]
+	quitNVDA(desktop, nvda)
+
+
+@pytest.mark.parametrize("browser", ["firefox", "chromium"])
+@pytest.mark.parametrize("lateRelease", [False, True])
+def test_headingAfterLeavingAnEditField(
+	desktop: DesktopSession, tmp_path: Path, browser: str, lateRelease: bool
+):
+	"""A browse command after a manual switch must never type into the focused field (#223)."""
+	webSession.requireBrowseLibraries()
+	nvda = desktop.startNVDA(browseConfig(tmp_path))
+	nvda.waitForLog("NVDA initialized", BUFFER_BOUND)
+	start = webSession.startFirefox if browser == "firefox" else chromiumSession.startChromium
+	start(desktop, "usable.html")
+	waitForCapture(nvda, "browse", timeout=BUFFER_BOUND)
+	step(desktop, "ctrl+Home", "heading level 1 Welcome")
+	# While the browser's Find bar has focus, another X client takes a shortcut on the window.
+	# It still owns that combination when Linda takes the document's keys again.
+	desktop.press("ctrl+f")
+	waitForCapture(nvda, "off")
+	with closing(display.Display()) as holder:
+		window = holder.get_input_focus().focus
+		for device in holder.xinput_query_device(xinput.AllMasterDevices).devices:
+			if device.use == xinput.MasterKeyboard:
+				reply = window.xinput_grab_keycode(
+					device.deviceid,
+					X.CurrentTime,
+					holder.keysym_to_keycode(XK.XK_h),
+					xinput.GrabModeAsync,
+					xinput.GrabModeAsync,
+					False,
+					xinput.KeyPressMask,
+					[0],
+				)
+				assert not reply.modifiers
+		desktop.press("Escape")
+		waitForCapture(nvda, "browse")
+		step(desktop, "ctrl+Home", "heading level 1 Welcome")
+		step(desktop, "e", "Your name edit…" if browser == "firefox" else "form Your name edit…")
+		step(desktop, "Return", "Focus mode")
+		field = desktopSession.findField("Usable page", "Your name")
+		text = desktopSession._atspi().Text
+		desktop.typeText("abc")
+		time.sleep(SETTLE)
+		assert text.get_text(field, 0, -1) == "abc"
+		if lateRelease:
+			# The other client still owns the shortcut when Linda switches modes.
+			step(desktop, "Insert+space", "Browse mode")
+			waitForCapture(nvda, "browse")
+	# The shortcut is free again. Check both the refused grab and the one with Shift that worked
+	# all along. Hearing the headings alone does not tell us whether the field also got the keys.
+	if lateRelease:
+		time.sleep(0.8)
+	else:
+		step(desktop, "Insert+space", "Browse mode")
+	step(desktop, "h", "Contact heading level 2")
+	step(desktop, "shift+h", "News heading level 2")
+	assert text.get_text(field, 0, -1) == "abc"
 	quitNVDA(desktop, nvda)
 
 
@@ -253,13 +315,6 @@ def test_keysFollowTheFocusToAnotherProgramsPage(desktop: DesktopSession, tmp_pa
 	quitNVDA(desktop, nvda)
 
 
-def inputs(log: harness.Launch | str, *names: str) -> int:
-	"""How many times NVDA's log says a gesture was input, by any of its names: the order of the
-	modifiers in a name is the order they were pressed in."""
-	text = log.text("nvda.log") if isinstance(log, harness.Launch) else log
-	return sum(text.count(f"Input: kb(desktop):{name}\n") for name in names)
-
-
 def test_nvdaKeyOnAPage(desktop: DesktopSession, tmp_path: Path):
 	nvda, page = startPage(desktop, tmp_path)
 	enterField(desktop, nvda)
@@ -268,7 +323,6 @@ def test_nvdaKeyOnAPage(desktop: DesktopSession, tmp_path: Path):
 	step(desktop, "Escape", "Browse mode")
 	waitForCapture(nvda, "browse")
 
-	find = ("control+NVDA+f", "NVDA+control+f")
 	for mode in ("browse", "focus"):
 		# NVDA+space turns focus mode on and off.
 		step(desktop, "Insert+space", "Focus mode")
@@ -276,11 +330,11 @@ def test_nvdaKeyOnAPage(desktop: DesktopSession, tmp_path: Path):
 		if mode == "browse":
 			step(desktop, "Insert+space", "Browse mode")
 			waitForCapture(nvda, "browse")
-			log = nvda.text("nvda.log")
+			before = commandCount(tmp_path)
 			# F5 reaching Firefox would load the page again, and empty its log. In focus mode NVDA+F5 has
 			# no command, and Firefox has F5, as on Windows.
 			desktop.press("Insert+F5", gap=1)
-			assert inputs(nvda, "NVDA+f5") == inputs(log, "NVDA+f5") + 1
+			assert commandCount(tmp_path) == before + 1
 		step(desktop, "Insert+t", "Keys page" + PREFIX_MARK)
 		if mode == "focus":
 			step(desktop, "Insert+space", "Browse mode")
@@ -289,11 +343,11 @@ def test_nvdaKeyOnAPage(desktop: DesktopSession, tmp_path: Path):
 
 	# Last, as closing NVDA's find dialog destroys it from inside its own modal loop, which wxGTK
 	# survives only some of the time; NVDA is stopped with it open instead.
-	log = nvda.text("nvda.log")
+	before = commandCount(tmp_path)
 	mark = desktop.mark()
 	desktop.press("Insert+control+f")
 	expect(desktop, "Find dialog" + PREFIX_MARK, since=mark)
-	assert inputs(nvda, *find) == inputs(log, *find) + 1
+	assert commandCount(tmp_path) == before + 1
 	assert page.log() == ["a", "b"]
 	nvda.process.terminate()
 	nvda.waitForExit(20)

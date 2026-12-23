@@ -86,7 +86,9 @@ def _resolveTableInner(tables: list[str], base: str | None = None) -> Generator[
 		path = None
 		if base is None:
 			try:
-				registeredTable = brailleTables.getTable(table)
+				# Look up the source only. getTable would ask Liblouis to compile the table
+				# while Liblouis is resolving that very compilation.
+				registeredTable = brailleTables._tables[table]
 				path = brailleTables._tablesDirs.get(registeredTable.source)
 			except LookupError:
 				if _isDebug():
@@ -130,7 +132,8 @@ def _resolveTable(tablesList: bytes, base: bytes | None) -> int | None:
 	try:
 		paths = [p.encode(louis.fileSystemEncoding) for p in _resolveTableInner(tables, baseTable)]
 	except LookupError:
-		log.exception()
+		# Missing includes are expected while checking installed translation tables.
+		log.debugWarning("Could not resolve a Liblouis table", exc_info=True)
 		return None
 	# Terminate the list of paths
 	paths.append(None)
@@ -247,8 +250,15 @@ def backTranslate(
 
 
 def getTableLanguage(table: str) -> str | None:
-	"""Get the language of a braille table, if specified in the table file."""
-	lang = louis.getTableInfo(table, "language")
+	"""Get the language of a braille table, if specified in the table file.
+
+	liblouis's Python bindings have getTableInfo from 3.35.0. With older ones, as Debian 13 and Fedora
+	ship, no table's language is known, and callers fall back to the interface language.
+	"""
+	try:
+		lang = louis.getTableInfo(table, "language")
+	except AttributeError:
+		return None
 	return languageHandler.normalizeLanguage(lang) if lang else None
 
 

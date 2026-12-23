@@ -41,6 +41,8 @@ class FakeInfo:
 	text: str = ""
 	caretOffset: int = -1
 	textAttributes: dict[str, str] = field(default_factory=dict)
+	extents: tuple[int, int, int, int] = (0, 0, 200, 40)
+	windowExtents: tuple[int, int, int, int] | None = None
 
 
 class FakeClient:
@@ -92,6 +94,17 @@ class FakeClient:
 
 	def parent(self, node: Node) -> Node | None:
 		return self.nodes[node].parent
+
+	def topLevel(self, node: Node) -> Node | None:
+		current = node
+		for _ in range(64):
+			parent = self.parent(current)
+			if parent is None:
+				return None
+			if parent.path == ROOT_PATH:
+				return None if current.path == ROOT_PATH else current
+			current = parent
+		return None
 
 	def children(self, node: Node) -> list[Node]:
 		return list(self.nodes[node].children)
@@ -192,7 +205,10 @@ class FakeClient:
 		return dict(self.nodes[node].textAttributes)
 
 	def extents(self, node: Node):
-		return (0, 0, 200, 40)
+		return self.nodes[node].extents
+
+	def windowExtents(self, node: Node):
+		return self.nodes[node].windowExtents
 
 
 fake = FakeClient()
@@ -694,6 +710,153 @@ result = {
 	assert any("l" in s.lower() for s in v["rightSpoken"]), v["rightSpoken"]
 	assert v["endedFocusEditable"] is False, v
 	assert v["childNode"] is True, v
+
+
+def test_calcInlineEditContainerDelegatesFocusToParagraph(tmp_path: Path):
+	"""#208: Calc F2 or direct typing focuses an unfocused Cell panel whose child paragraph is focused."""
+	code = (
+		PREAMBLE
+		+ """
+app = fake.add(ROOT_PATH, FakeInfo(role="application", name="soffice.bin"))
+frame = fake.add(
+	"/lo/calc_frame",
+	FakeInfo(role="frame", states={"active", "enabled", "sensitive", "showing", "visible"}, parent=app),
+)
+doc = fake.add(
+	"/lo/calc_doc",
+	FakeInfo(
+		role="document spreadsheet",
+		states={"enabled", "focusable", "showing", "visible"},
+		parent=frame,
+	),
+)
+sheet = fake.add(
+	"/lo/sheet",
+	FakeInfo(
+		role="table",
+		name="Sheet1",
+		states={"enabled", "focusable", "manages-descendants", "sensitive", "showing", "visible"},
+		interfaces={"Accessible", "Component", "Selection", "Table"},
+		parent=doc,
+		tableSize=(100, 26),
+	),
+)
+cell = fake.add(
+	"/lo/cell/A1",
+	FakeInfo(
+		role="table cell",
+		name="A1",
+		states={"enabled", "focusable", "selectable", "sensitive", "showing", "visible"},
+		interfaces={"Accessible", "Component", "TableCell", "Text", "Value"},
+		parent=sheet,
+		cellPos=(0, 0),
+		cellTable=sheet,
+		text="hello",
+		caretOffset=-1,
+	),
+)
+fake.nodes[sheet].cells[(0, 0)] = cell
+panel = fake.add(
+	"/lo/cell/editPanel",
+	FakeInfo(
+		role="panel",
+		name="Cell A1",
+		states={"enabled", "sensitive", "showing", "visible"},
+		parent=doc,
+	),
+)
+para = fake.add(
+	"/lo/cell/editPara",
+	FakeInfo(
+		role="paragraph",
+		states={"active", "editable", "enabled", "focusable", "focused", "multi-line", "sensitive", "showing", "visible"},
+		interfaces={"Accessible", "Component", "Text", "EditableText"},
+		parent=panel,
+		text="hello",
+		caretOffset=5,
+	),
+)
+textFrame = fake.add(
+	"/lo/cell/textFrame",
+	FakeInfo(role="text frame", states={"enabled", "sensitive", "showing", "visible"}, parent=doc),
+)
+frameChild = fake.add(
+	"/lo/cell/textFrame/p",
+	FakeInfo(
+		role="paragraph",
+		states={"editable", "enabled", "focusable", "focused", "sensitive", "showing", "visible"},
+		interfaces={"Accessible", "Component", "Text", "EditableText"},
+		parent=textFrame,
+		text="tf",
+	),
+)
+editbar = fake.add(
+	"/lo/cell/editbar",
+	FakeInfo(role="editbar", states={"enabled", "sensitive", "showing", "visible"}, parent=doc),
+)
+barChild = fake.add(
+	"/lo/cell/editbar/p",
+	FakeInfo(
+		role="paragraph",
+		states={"editable", "enabled", "focusable", "focused", "sensitive", "showing", "visible"},
+		interfaces={"Accessible", "Component", "Text", "EditableText"},
+		parent=editbar,
+		text="eb",
+	),
+)
+
+cellObj = AtSpi(node=cell)
+api.setFocusObject(cellObj)
+eventHandler.lastQueuedFocusObject = cellObj
+handler._setForeground(frame)
+
+queuedFocus = []
+origQueueEvent = eventHandler.queueEvent
+def recQueue(eventName, obj, **kw):
+	if eventName == "gainFocus":
+		queuedFocus.append(obj)
+		eventHandler.lastQueuedFocusObject = obj
+	origQueueEvent(eventName, obj, **kw)
+eventHandler.queueEvent = recQueue
+
+rawPanel = handler._rawFocusCandidate(("object:state-changed:focused", panel, 1, 0, None))
+rawTextFrame = handler._rawFocusCandidate(("object:state-changed:focused", textFrame, 1, 0, None))
+rawEditbar = handler._rawFocusCandidate(("object:state-changed:focused", editbar, 1, 0, None))
+rawBlur = handler._rawFocusCandidate(("object:state-changed:focused", panel, 0, 0, None))
+
+spoken.clear()
+with handler._queueLock:
+	handler._queue.clear()
+	handler._queue.append(("object:state-changed:focused", panel, 1, 0, None))
+handler.pumpAll()
+
+focusedObj = queuedFocus[-1] if queuedFocus else None
+
+fake.nodes[para].states.discard("focused")
+rawNoFocusedChild = handler._rawFocusCandidate(("object:state-changed:focused", panel, 1, 0, None))
+
+result = {
+	"rawPanel": rawPanel == para,
+	"rawTextFrame": rawTextFrame == frameChild,
+	"rawEditbar": rawEditbar == barChild,
+	"rawBlur": rawBlur is None,
+	"rawNoFocusedChild": rawNoFocusedChild is None,
+	"queuedPara": getattr(focusedObj, "node", None) == para,
+	"editableState": focusedObj is not None and State.EDITABLE in focusedObj.states,
+	"spoken": list(spoken),
+}
+"""
+	)
+	done = harness.runChild(tmp_path, code, timeout=30)
+	done.assertClean()
+	v = done.value
+	assert v["rawPanel"] is True, v
+	assert v["rawTextFrame"] is True, v
+	assert v["rawEditbar"] is True, v
+	assert v["rawBlur"] is True, v
+	assert v["rawNoFocusedChild"] is True, v
+	assert v["queuedPara"] is True, v
+	assert v["editableState"] is True, v
 
 
 def test_impressSlideElementsAndTextBoxes(tmp_path: Path):
@@ -1351,3 +1514,89 @@ def test_spreadsheetAndDocumentTablesAnnounceOnlyActiveCell(tmp_path: Path):
 	assert v["listItemName"] == "a.txt; Size: 6 bytes", v
 	assert v["treeViewRole"] == "TREEVIEW", v
 	assert v["treeItemRole"] == "TREEVIEWITEM", v
+
+
+def test_calcCellLocationUsesWindowExtentsFromTopLevelFrame(tmp_path: Path):
+	"""LibreOffice's AT-SPI SCREEN extents for descendants of its window can sit above the widget they
+	describe; a Calc cell's WINDOW extents measured from the top-level frame's screen origin give its
+	actual screen rectangle for Visual Highlight and the navigator object."""
+	code = (
+		PREAMBLE
+		+ """
+app = fake.add(ROOT_PATH, FakeInfo(role="application", name="soffice.bin"))
+frame = fake.add(
+	"/lo/frame",
+	FakeInfo(
+		role="frame",
+		name="Book.ods - LibreOffice Calc",
+		states={"active", "enabled", "sensitive", "showing", "visible"},
+		parent=app,
+		extents=(116, 56, 1008, 728),
+	),
+)
+doc = fake.add(
+	"/lo/doc",
+	FakeInfo(
+		role="document spreadsheet",
+		name="Book",
+		states={"enabled", "focusable", "showing", "visible"},
+		interfaces={"Accessible", "Component", "Document"},
+		parent=frame,
+	),
+)
+sheet = fake.add(
+	"/lo/sheet",
+	FakeInfo(
+		role="table",
+		name="Sheet1",
+		states={"enabled", "focusable", "manages-descendants", "showing", "visible"},
+		interfaces={"Accessible", "Component", "Selection", "Table"},
+		parent=doc,
+		tableSize=(100, 100),
+	),
+)
+cell = fake.add(
+	"/lo/cell/A1",
+	FakeInfo(
+		role="table cell",
+		name="A1",
+		states={
+			"editable",
+			"enabled",
+			"focusable",
+			"focused",
+			"multi-line",
+			"sensitive",
+			"showing",
+			"visible",
+		},
+		interfaces={"Accessible", "Component", "TableCell", "Text"},
+		parent=sheet,
+		cellPos=(0, 0),
+		cellTable=sheet,
+		text="Cell",
+		extents=(156, 221, 82, 17),
+		windowExtents=(40, 192, 82, 17),
+	),
+)
+fake.nodes[sheet].cells[(0, 0)] = cell
+cellObj = AtSpi(node=cell)
+location = cellObj.location
+result = {
+	"hasOverlay": "CalcCellOverlay" in type(cellObj).__name__,
+	"left": location.left,
+	"top": location.top,
+	"width": location.width,
+	"height": location.height,
+}
+"""
+	)
+	done = harness.runChild(tmp_path, code, timeout=30)
+	done.assertClean()
+	assert done.value == {
+		"hasOverlay": True,
+		"left": 156,
+		"top": 248,
+		"width": 82,
+		"height": 17,
+	}, done.value

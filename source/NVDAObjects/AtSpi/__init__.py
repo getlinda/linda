@@ -27,6 +27,7 @@ from locationHelper import RectLTWH
 from NVDAObjects import NVDAObject
 from NVDAObjects.AtSpi.chromium import ChromiumObject, ChromiumRichTextEditor, WebLandmark
 from NVDAObjects.AtSpi.deletion import DeletionEcho, JavaTypedOver
+from NVDAObjects.AtSpi.qtText import QtReadOnlyText
 from NVDAObjects.AtSpi.terminal import VteTerminal
 from NVDAObjects.AtSpi.textInfo import AtspiTextInfo
 from NVDAObjects.AtSpi.typeAhead import (
@@ -35,7 +36,7 @@ from NVDAObjects.AtSpi.typeAhead import (
 	FirstLetterRows,
 	FirstLetterTable,
 )
-from NVDAObjects.AtSpi.words import EndOfWordMovement
+from NVDAObjects.AtSpi.words import EndOfWordMovement, WordMovement
 from NVDAObjects.behaviors import (
 	Dialog,
 	EditableTextWithAutoSelectDetection,
@@ -411,6 +412,16 @@ class AtSpi(NVDAObject):
 				clsList.append(JavaTypedOver)
 			elif self.toolkit in _END_OF_WORD_TOOLKITS:
 				clsList.append(EndOfWordMovement)
+			else:
+				clsList.append(WordMovement)
+			if (
+				self.toolkit == QT
+				and self.atspiRole in ("text", "label")
+				and {"focusable", "multi-line", "read-only"} <= states
+				and "editable" not in states
+				and {"Text", "EditableText"} <= ifaces
+			):
+				clsList.append(QtReadOnlyText)
 			clsList.append(DeletionEcho)
 			clsList.append(EditableTextWithAutoSelectDetection)
 		elif role == Role.TERMINAL and "Text" in ifaces:
@@ -636,6 +647,15 @@ class AtSpi(NVDAObject):
 			# Windows presents a password field as an edit field with the protected state.
 			return Role.EDITABLETEXT
 		if raw == "label":
+			# Qt exposes read-only QTextBrowser widgets as labels, even
+			# when they support keyboard focus and caret navigation.
+			if (
+				self.toolkit == QT
+				and {"focusable", "multi-line", "read-only"} <= self.atspiStates
+				and "editable" not in self.atspiStates
+				and {"Text", "EditableText"} <= self.atspiInterfaces
+			):
+				return Role.EDITABLETEXT
 			# A page's label element is IAccessible2's label, which NVDA leaves out of the focus
 			# ancestry: a radio button inside one would be announced after its own name.
 			if self.toolkit == GECKO:
@@ -975,7 +995,12 @@ class AtSpi(NVDAObject):
 		raw = self.atspiStates
 		role = self.role
 		states = mapStates(raw, role, self.atspiAttributes)
-		if self.atspiRole == "password text":
+		from linuxPlatform import session
+
+		# GNOME can expose a revealed password as ordinary editable text.
+		if self.atspiRole == "password text" or (
+			session.isRestrictedGreeter() and (role == Role.EDITABLETEXT or "editable" in raw)
+		):
 			states.add(State.PROTECTED)
 		if role == Role.EDITABLETEXT and self.atspiRole == "text" and "editable" not in raw:
 			# GTK says nothing of a text view that cannot be changed beyond leaving editable out.
@@ -1104,6 +1129,39 @@ class AtSpi(NVDAObject):
 			# Say all from NVDA+b would read every row of a long list, one object at a time.
 			return None
 		return super().simpleFirstChild
+
+	def _findSimpleNext(self, useChild=False, useParent=True, goPrevious=False):
+		"""Walk layout objects in review order without recursing once per GTK sibling.
+
+		A stale index can take us back to the same accessible in a fresh Python wrapper.
+		Track bus addresses and resume at the enclosing layout's sibling on a cycle.
+		"""
+		sibling = "previous" if goPrevious else "next"
+		child = "lastChild" if goPrevious else "firstChild"
+		seen = {self.node}
+		ancestor = self
+		pending = [self]
+		item = getattr(self, child) if useChild else None
+		while True:
+			if item and item.node not in seen:
+				seen.add(item.node)
+				presentation = item.presentationType
+				if presentation == self.presType_content:
+					return item
+				pending.append(item)
+				if presentation == self.presType_layout:
+					item = getattr(item, child)
+					continue
+			if pending:
+				item = getattr(pending.pop(), sibling)
+				continue
+			if not useParent:
+				return None
+			ancestor = ancestor.parent
+			if not ancestor or ancestor.node in seen or ancestor.presentationType == self.presType_content:
+				return None
+			seen.add(ancestor.node)
+			item = getattr(ancestor, sibling)
 
 	def _get_indexInParent(self) -> int | None:
 		try:
@@ -1794,8 +1852,8 @@ class IconItem(AtSpi):
 
 	def _get_states(self) -> set[State]:
 		states = super().states
-		# Caja's icons carry neither sensitive nor enabled, and are usable; nor do they say when they are
-		# selected, so whether they are is left unsaid.
+		# Caja's icons are usable despite lacking sensitive and enabled. Its app module reads
+		# selection from the view because the icon's own states are unreliable.
 		states.discard(State.UNAVAILABLE)
 		states.discard(State.SELECTABLE)
 		states.discard(State.SELECTED)

@@ -57,9 +57,7 @@ def test_nvdaChordReachesNVDAAlone(desktop: DesktopSession, tmp_path: Path, layo
 	launch = keys.quit()
 	launch.assertClean(logNames=("nvda.log",))
 	log = launch.text("nvda.log")
-	assert f"Input: kb({keys.layout}):NVDA+t" in log
-	assert f"Input: kb({keys.layout}):(typing key)" in log
-	assert f"Input: kb({keys.layout}):a\n" not in log
+	assert "Input: kb" not in log
 
 
 @pytest.fixture
@@ -103,7 +101,7 @@ def test_nvdaChordWithoutACommandReachesTheApplication(
 	assert entryState()[0].lower() == "zya"
 	launch = keys.quit()
 	launch.assertClean(logNames=("nvda.log",))
-	assert f"Input: kb({keys.layout}):NVDA+z" in launch.text("nvda.log")
+	assert "Input: kb" not in launch.text("nvda.log")
 
 
 def passedTwice(keyboard: Keyboard, key: str) -> None:
@@ -232,6 +230,51 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 	def __init__(self):
 		super().__init__()
 		inputHook.WATCH_INTERVAL = 30
+"""
+
+#: NVDA takes the whole keyboard, or gives it back, as F9 is pressed under the NVDA key and before that
+#: press is answered, as Remote Access does as NVDA+alt+tab switches to the controlled computer and back.
+TAKER_PLUGIN = """
+import time
+
+import globalPluginHandler
+import inputCore
+from linuxPlatform import inputHook
+from logHandler import log
+
+VK_F9 = 0x78
+taking = False
+
+
+def takes():
+	return taking
+
+
+def onRawKey(vkCode, pressed, **kwargs):
+	global taking
+	if pressed and vkCode == VK_F9:
+		taking = not taking
+		inputHook._changed.set()
+		deadline = time.monotonic() + 5
+		while inputHook._holding != taking and time.monotonic() < deadline:
+			time.sleep(0.01)
+		# Until the X thread has taken it, as the watcher hands it the hold.
+		inputHook._source._x.awaitCommands(5)
+		log.info(f"keyboard taker: holding {inputHook._holding}")
+		return False
+	# Every key goes to the other computer while the keyboard is taken, as Remote Access sends it.
+	return not taking
+
+
+class GlobalPlugin(globalPluginHandler.GlobalPlugin):
+	def __init__(self):
+		super().__init__()
+		inputHook.keyboardTakers.append(takes)
+		inputCore.decide_handleRawKey.register(onRawKey)
+
+	def terminate(self):
+		inputCore.decide_handleRawKey.unregister(onRawKey)
+		inputHook.keyboardTakers.remove(takes)
 """
 
 
@@ -370,7 +413,7 @@ def test_nvdaKeyReleasedWhileNVDAWasStoppedIsReleased(
 	assert "Fixture window" not in desktop.spokenSince(mark)
 	launch = keys.quit()
 	launch.assertClean(logNames=("nvda.log",))
-	assert f"Input: kb({keys.layout}):NVDA+t" not in launch.text("nvda.log")
+	assert "Input: kb" not in launch.text("nvda.log")
 
 
 #: A window with a text field that prints what the field holds each time it changes.
@@ -527,6 +570,32 @@ def test_inputHelpHoldsTheKeyboardFromTheNextKey(desktop: DesktopSession, keyboa
 	desktop.expect(on, "b", "input help off", since=mark)
 	keyboard.press("c")
 	waitForEntry("c")
+	launch = keys.quit()
+	launch.assertClean(logNames=("nvda.log",))
+	assert "Input help: gesture" not in launch.text("nvda.log")
+
+
+def test_keysTypedWhileNVDATakesTheKeyboardAreNotLeftForTheApplication(
+	desktop: DesktopSession, keyboard: Keyboard, tmp_path: Path
+):
+	"""NVDA taking the whole keyboard before it answers a key kept under the NVDA key, as Remote Access
+	does as NVDA+alt+tab switches to the controlled computer, kept that key's grab of its own as well,
+	which froze the keyboard: the X server held back every key typed while the other computer had them,
+	and gave them all to the application, and to NVDA, once NVDA gave the keyboard back."""
+	keys = KeySession(desktop, tmp_path, "desktop", env=blockHooks(tmp_path, TAKER_PLUGIN))
+	launch = desktop.nvda
+	keyboard.press(keys.chord("F9"))
+	launch.waitForLog("keyboard taker: holding True", 5)
+	time.sleep(0.3)
+	keyboard.type("xyz")
+	time.sleep(0.3)
+	keyboard.press(keys.chord("F9"))
+	launch.waitForLog("keyboard taker: holding False", 5)
+	time.sleep(1)
+	assert entryState()[0] == ENTRY_TEXT, "keys typed while NVDA had the keyboard reached the field"
+	# The keyboard is the application's again.
+	keyboard.press("a")
+	waitForEntry("a")
 	keys.quit().assertClean(logNames=("nvda.log",))
 
 
@@ -565,7 +634,7 @@ def test_polishAltGrLettersAreTyping(desktop: DesktopSession, tmp_path: Path):
 		launch = keys.quit()
 		launch.assertClean(logNames=("nvda.log",))
 		log = launch.text("nvda.log")
-		assert log.count("Input: kb(desktop):(typing key)") >= 2
+		assert "Input: kb" not in log
 		assert "alt+a" not in log and "alt+l" not in log
 	finally:
 		subprocess.run(["setxkbmap", "us"], check=True)
@@ -573,7 +642,7 @@ def test_polishAltGrLettersAreTyping(desktop: DesktopSession, tmp_path: Path):
 
 def test_deadKeysAreTyping(desktop: DesktopSession, tmp_path: Path):
 	"""A dead key, as the apostrophe of us(intl), types nothing itself but puts its accent into the next
-	character, and is masked in the log as typing, as that character is."""
+	character. Neither should appear in the input log."""
 	subprocess.run(["setxkbmap", "us", "-variant", "intl"], check=True)
 	try:
 		keys = KeySession(desktop, tmp_path, "desktop")
@@ -582,11 +651,7 @@ def test_deadKeysAreTyping(desktop: DesktopSession, tmp_path: Path):
 		assert entryState()[0] == "éô"
 		launch = keys.quit()
 		launch.assertClean(logNames=("nvda.log",))
-		inputs = [line for line in launch.text("nvda.log").splitlines() if "Input: kb(" in line]
-		# Tab, which the session presses to reach the field, is a command and is named.
-		typed = [line for line in inputs if line.endswith("Input: kb(desktop):(typing key)")]
-		named = [line for line in inputs if line not in typed and not line.endswith(":tab")]
-		assert named == [] and len(typed) >= 4, inputs
+		assert "Input: kb" not in launch.text("nvda.log")
 	finally:
 		subprocess.run(["setxkbmap", "us"], check=True)
 
@@ -801,6 +866,75 @@ def reaches(key, timeout=3.0):
 		time.sleep(0.05)
 	return False
 """
+
+#: A list window with no _NET_WM_PID. Its X client still has a host PID. The second window
+#: advertises a different process, as in the other tests that model two programs on one client.
+MISSING_WINDOW_PID_CHILD = r"""
+import os
+
+def capture(mode, pid=None):
+	source.setCapture(mode, pid)
+	source._post(source._publishCapture)
+	assert source.awaitCommands(3)
+	return source.captureState
+
+first = makeWindow()
+first.delete_property(pidAtom)
+app.sync()
+state = capture("list", os.getpid())
+assert state.windowProcess is None
+assert state.clientProcess == os.getpid()
+
+second = makeWindow()
+assert not source.captureState.focused
+# Keyboard focus moved first. Stale list mode must not intercept the new application's input.
+state = capture("list", os.getpid())
+assert state.window == first.id and not state.focused
+capture("off")
+state = capture("browse", 1)
+result = [state.window == second.id, state.focused, state.mode]
+source.stop()
+"""
+
+
+def test_captureFollowsDocumentAfterWindowWithoutPid(tmp_path: Path):
+	with DesktopSession(tmp_path / "desktop", windowManager=False):
+		done = harness.runChild(tmp_path, SOURCE_CHILD + MISSING_WINDOW_PID_CHILD, timeout=30)
+	done.assertClean()
+	assert done.value == [True, True, "browse"]
+
+
+#: Put python-xlib's request number one ahead of the server's on this connection alone. The
+#: next property reply then fails the same sequence check as in issue 219.
+OUT_OF_SYNC_CHILD = r"""
+first = makeWindow()
+source.setCapture("browse")
+assert source.awaitCommands(3)
+old = source._display
+
+def loseSync():
+	old.display.request_serial = (old.display.request_serial + 1) % 65536
+	source._windowPid(source._captureWindow)
+
+source._post(loseSync)
+assert source.awaitCommands(5)
+result = {
+	"reconnected": source._display is not old,
+	"reached": reaches("space", timeout=1),
+	"delivered": (0x20, False) in delivered,
+	"ordinary": reaches("a"),
+}
+source.stop()
+"""
+
+
+def test_unexpectedXReplyRestoresKeyboardAndDocumentGrabs(tmp_path: Path):
+	with DesktopSession(tmp_path / "desktop", windowManager=False):
+		done = harness.runChild(tmp_path, SOURCE_CHILD + OUT_OF_SYNC_CHILD, timeout=30)
+	assert done.error is None, done.error
+	done.assertClean()
+	assert done.value == {"reconnected": True, "reached": False, "delivered": True, "ordinary": True}
+
 
 #: Shift+Tab in browse mode, the Tab kept and sent back by NVDA a moment later as
 #: KeyboardInputGesture.send sends it, while the person still holds both keys; then let go of in

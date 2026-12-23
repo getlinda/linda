@@ -57,6 +57,12 @@ _gamescopeWatcherStop: threading.Event | None = None
 _gamescopeWatcherThread: threading.Thread | None = None
 _gamescopeWakeRead: int = -1
 _gamescopeWakeWrite: int = -1
+_gamescopeWineWindow: tuple[int, int] | None = None
+
+
+def gamescopeWineFocused() -> bool:
+	"""Read the watcher's last decision without calling X11 or AT-SPI on the keyboard thread."""
+	return _gamescopeWineWindow is not None
 
 
 def stateVersion() -> int:
@@ -140,6 +146,29 @@ def _isExeWmClass(classes: tuple[str, ...]) -> bool:
 		if low.endswith(".exe") or low == "wine":
 			return True
 	return False
+
+
+def unbridgedSetupDialog(pid: int | None, classes: tuple[str, ...]) -> str | None:
+	"""Identify Wine's own setup prompts before the bridge can see their process.
+
+	Wine waits for wineboot to finish before starting a new process from the host, including
+	our bridge. Use the installer invocation since the window title is translated.
+	"""
+	if not pid or not any(c.lower() in ("wineboot.exe", "control.exe") for c in classes):
+		return None
+	if manager.getWineProcessInfo(pid) or not _procExeBasename(pid).lower().startswith("wine"):
+		return None
+	try:
+		with open(f"/proc/{pid}/cmdline", "rb") as f:
+			args = f.read(1024).lower().rstrip(b"\0").split(b"\0")
+	except OSError:
+		return None
+	program = args[0].replace(b"\\", b"/").rsplit(b"/", 1)[-1]
+	if program == b"wineboot.exe" and args[1:] in ([b"--init"], [b"--update"]):
+		return "wineboot"
+	if program == b"control.exe" and len(args) == 3 and args[1] == b"appwiz.cpl":
+		return {b"install_mono": "mono", b"install_gecko": "gecko"}.get(args[2])
+	return None
 
 
 def _getXDisplay(*, allowXWayland: bool = False) -> Any | None:
@@ -459,7 +488,7 @@ def isWineForeground() -> bool:
 
 
 def shouldSuppressAtspiNode(node: Any) -> bool:
-	if not manager.hasActiveSessions():
+	if not gamescopeWineFocused() and not manager.hasActiveSessions():
 		return False
 	try:
 		from linuxPlatform.atspi import handler as atspiHandler
@@ -474,7 +503,7 @@ def shouldSuppressAtspiNode(node: Any) -> bool:
 	exe = _procExeBasename(pid).lower()
 	if exe in _SWITCHER_OR_SHELL_EXES:
 		return False
-	return isWineLinuxPid(pid)
+	return gamescopeWineFocused() or isWineLinuxPid(pid)
 
 
 def shouldSuppressFocusDesktop() -> bool:
@@ -510,7 +539,8 @@ def onOwnGuiPopupClosed() -> None:
 
 
 def refocusWineIfActive() -> None:
-	if not isWineForeground():
+	game = _gamescopeWineWindow
+	if not isWineForeground() and (not game or _isOwnGuiOverrideActive()):
 		return
 	_notifyInputHookCapture()
 	try:
@@ -519,10 +549,19 @@ def refocusWineIfActive() -> None:
 		from NVDAObjects.Wine import WineObject
 
 		focus = api.getFocusObject()
-		if isinstance(focus, WineObject):
+		if isinstance(focus, WineObject) and (not game or focus.processID == game[1]):
 			return
 		snap = manager.getFocusedSnapshot()
-		if snap is None or snap.get("windowClassName") == "#32769":
+		if (
+			snap is None
+			or snap.get("windowClassName") == "#32769"
+			or (game and game[1] and snap.get("linuxPid") and snap["linuxPid"] != game[1])
+		):
+			# Controller-only games can speak without ever sending a Wine focus event.
+			if game:
+				from ..atspi import handler
+
+				handler._focusInaccessibleWindow(game[0])
 			return
 		obj = manager._getOrUpdateLiveObject(snap["sessionId"], snap["id"], snap)
 		if obj is not None:
@@ -554,7 +593,7 @@ def shouldAcceptWineEvent(sessionId: int, kind: str, snapshot: dict[str, Any] | 
 		return manager.hasActiveSessions()
 	if not isWineForeground():
 		return False
-	if kind == "liveRegion":
+	if kind in ("liveRegion", "notification"):
 		return manager.isForegroundProcessOrWindow(sessionId, snapshot)
 	return True
 
@@ -827,22 +866,30 @@ def _gamescopeFocusedPid(d: Any, root: Any) -> int | None:
 	return pid
 
 
-def _enqueueGamescopeFocusPid(pid: int) -> None:
+def _enqueueGamescopeFocusPid(pid: int, winId: int) -> None:
 	import queueHandler
 
-	queueHandler.queueFunction(queueHandler.eventQueue, _onGamescopeFocusPid, pid)
+	queueHandler.queueFunction(queueHandler.eventQueue, _onGamescopeFocusPid, pid, winId)
 
 
-def _onGamescopeFocusPid(pid: int) -> None:
+def _onGamescopeFocusPid(pid: int, winId: int) -> None:
 	"""Update Wine arbitration or native AT-SPI focus after a Gamescope switch."""
+	global _gamescopeWineWindow
 	with _lock:
 		if not _initialized:
 			return
-	if pid <= 0:
-		return
-	if isWineLinuxPid(pid):
+	isWine = isWineLinuxPid(pid)
+	if winId and not isWine:
+		windowPid, classes = _x11WindowInfo(winId)
+		pid = pid or windowPid or 0
+		isWine = isWineLinuxPid(pid) or _isExeWmClass(classes)
+	_gamescopeWineWindow = (winId, pid) if isWine and winId else None
+	_notifyInputHookCapture()
+	if isWine:
 		refocusWineIfActive()
 		_scheduleRefocusWine()
+		return
+	if pid <= 0:
 		return
 	onAtspiNativeWindowActivated(pid)
 	try:
@@ -917,13 +964,9 @@ def _gamescopeWatchLoop(stopEvent: threading.Event, wakeRead: int) -> None:
 		root.change_attributes(event_mask=X.PropertyChangeMask)
 		d.sync()
 
-		lastWin: int | None = None
-		lastPid: int | None = None
-		winId, pid = _readGamescopeFocus(root, focusedAtom, focusableAtom)
-		lastWin = winId
-		if pid is not None and pid > 0:
-			lastPid = pid
-			_enqueueGamescopeFocusPid(pid)
+		lastWin, lastPid = _readGamescopeFocus(root, focusedAtom, focusableAtom)
+		if lastWin:
+			_enqueueGamescopeFocusPid(lastPid or 0, lastWin)
 
 		while not stopEvent.is_set():
 			if not d.pending_events():
@@ -941,17 +984,13 @@ def _gamescopeWatchLoop(stopEvent: threading.Event, wakeRead: int) -> None:
 			if stopEvent.is_set():
 				break
 			winId, pid = _readGamescopeFocus(root, focusedAtom, focusableAtom)
-			if winId is None:
-				continue
-			if pid is not None and pid > 0 and (winId != lastWin or pid != lastPid):
-				lastWin = winId
-				lastPid = pid
-				_enqueueGamescopeFocusPid(pid)
-			elif winId != lastWin:
-				lastWin = winId
-				lastPid = None
+			if (winId, pid) != (lastWin, lastPid):
+				lastWin, lastPid = winId, pid
+				_enqueueGamescopeFocusPid(pid or 0, winId or 0)
 	except Exception:
 		log.debug("Gamescope focus watcher stopped", exc_info=True)
+		if not stopEvent.is_set():
+			_enqueueGamescopeFocusPid(0, 0)
 	finally:
 		if d is not None:
 			with contextlib.suppress(Exception):
@@ -1024,10 +1063,12 @@ def initialize() -> None:
 
 
 def terminate() -> None:
+	global _gamescopeWineWindow
 	global _initialized, _wineForegroundActive, _preOwnGuiWineActive, _pendingWineRefocus
 	global _wineForegroundSessionId, _wineForegroundHwnd, _wineFocusHwnd
 	global _nativeFocusedAt, _nativeFocusPid, _stateVersion, _swayTreeCache
 	_stopGamescopeWatcher()
+	_gamescopeWineWindow = None
 	_closeXDisplay()
 	with _lock:
 		_initialized = False

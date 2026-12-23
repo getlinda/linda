@@ -569,6 +569,16 @@ def handleTextChange(
 	objNode = getattr(obj, "node", None)
 	if node is None or objNode is None:
 		return
+	from linuxPlatform import session
+
+	if session.isRestrictedGreeter():
+		# The greeter handles its own keyboard input. Echo only the shape of focused edits.
+		if node == objNode and focus.isProtected and kind == "insert" and length > 0:
+			_queueEcho(
+				_interruptsForCharacters(),
+				lambda: eventHandler.executeEvent("typedCharacter", focus, ch=PROTECTED_CHARACTER),
+			)
+		return
 	global _lastRemoved, _echoedKey
 	key = _lastKeyDown()
 	isRecent = key is not None and time.monotonic() - key.time <= TYPING_WINDOW
@@ -611,9 +621,18 @@ def handleTextChange(
 			return
 		if inside and not claimEcho(key.time):
 			return
-		if key.vkCode == VK_BACK:
-			# Clears the character from the word NVDA builds for typed word echo; nothing is spoken.
+		if key.vkCode == VK_BACK and (
+			length <= 1 or getattr(focus, "role", None) == _terminalRole() or (text and isOneCharacter(text))
+		):
+			# Keep the rest of the word for a correction. A terminal may redraw a whole line for it.
 			eventHandler.queueEvent("typedCharacter", focus, ch="\b")
+		else:
+			# Delete or a bulk removal ends the pending word. Queue the reset after any earlier
+			# characters reported in the same AT-SPI batch, before the replacement text.
+			import queueHandler
+			import speech
+
+			queueHandler.queueFunction(queueHandler.eventQueue, speech.clearTypedWordBuffer)
 		if known and getattr(focus, "echoesDeletion", False):
 			deleted = None if focus.isProtected else text
 			backspace = key.vkCode == VK_BACK

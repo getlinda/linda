@@ -25,7 +25,7 @@ import treeInterceptorHandler
 import ui
 import winUser
 import XMLFormatting
-from controlTypes import IsCurrent, OutputReason, Role, State
+from controlTypes import DescriptionFrom, IsCurrent, OutputReason, Role, State
 from linuxPlatform import pointer, vbufEngine, vbufLib
 from linuxPlatform.atspi import accessibleFor, handler
 from linuxPlatform.atspi.client import AppHung, Node, NodeGone
@@ -265,6 +265,11 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 			attrs["landmark"] = landmark
 		if roleText := attrs.get("roledescription"):
 			attrs["roleText"] = roleText
+		if descriptionFrom := attrs.get("description-from"):
+			try:
+				attrs["_description-from"] = DescriptionFrom(descriptionFrom)
+			except ValueError:
+				attrs["_description-from"] = DescriptionFrom.UNKNOWN
 		placeholder = self._getPlaceholderAttribute(
 			attrs,
 			"placeholder-text" if "placeholder-text" in attrs else "placeholder",
@@ -554,6 +559,12 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 			result.append(textInfos.FieldCommand("formatChange", pendingFormatField))
 		return result
 
+	def _getNVDAObjectFromOffset(self, offset):
+		item = self.obj._focusedListItem
+		if item is not None and offset == item[0]:
+			return item[1]
+		return super()._getNVDAObjectFromOffset(offset)
+
 	def _getOffsetsFromNVDAObject(self, obj):
 		while True:
 			try:
@@ -586,6 +597,13 @@ MAX_HELD_FOCUS_ENTERED = 64
 
 class AtSpiBuffer(VirtualBuffer):
 	TextInfo = AtSpiBufferTextInfo
+	# Gecko can put AT-SPI focus on the menu itself. Give it Escape just as we do for its items.
+	IGNORE_DISABLE_PASS_THROUGH_WHEN_FOCUSED_ROLES = (
+		VirtualBuffer.IGNORE_DISABLE_PASS_THROUGH_WHEN_FOCUSED_ROLES
+		| {
+			Role.POPUPMENU,
+		}
+	)
 
 	def __init__(self, rootNVDAObject):
 		root = rootNVDAObject.node
@@ -609,6 +627,8 @@ class AtSpiBuffer(VirtualBuffer):
 		self._busy = False
 		#: Focused object that entered this buffer before its field arrived in VBufHandle.
 		self._unplacedFocus = None
+		#: Caret offset and live option during a focus-driven list box move.
+		self._focusedListItem: tuple[int, object] | None = None
 		#: (monotonic timestamp, dead Node) armed when activation hits a gone object so the following
 		#: resync batch can retry activating the replacement object at the caret once.
 		self._pendingActivateRetry: tuple[float, Node] | None = None
@@ -668,7 +688,7 @@ class AtSpiBuffer(VirtualBuffer):
 		log.info(
 			f"Buffer rendered by the engine in {renderedAt - start:.3f} s, built in "
 			f"{time.perf_counter() - renderedAt:.4f} s, {vbufLib.lib().VBuf_getTextLength(handle)} "
-			f"code units: {rendered.info}",
+			f"code units: {vbufEngine.infoForLog(rendered.info)}",
 		)
 		queueHandler.queueFunction(queueHandler.eventQueue, self._engineLoadDone, handle, rendered.info)
 
@@ -1131,7 +1151,19 @@ class AtSpiBuffer(VirtualBuffer):
 		if reason != OutputReason.FOCUS:
 			self._unplacedFocus = None
 			self._pendingActivateRetry = None
-		return super()._set_selection(info, reason=reason)
+		# A list box renders just its selected option. Firefox can focus the next one before the
+		# buffer changes, so asking for the object at the caret from a browse move callback would
+		# query the old option as it goes away (#213). Use the focus that caused this move.
+		previous = self._focusedListItem
+		self._focusedListItem = None
+		if reason == OutputReason.FOCUS and self.passThrough:
+			focus = api.getFocusObject()
+			if focus is not None and _localRole(focus) == Role.LISTITEM:
+				self._focusedListItem = (info._startOffset, focus)
+		try:
+			return super()._set_selection(info, reason=reason)
+		finally:
+			self._focusedListItem = previous
 
 	def event_gainFocus(self, obj, nextHandler):
 		self._unplacedFocus = None
@@ -1140,8 +1172,19 @@ class AtSpiBuffer(VirtualBuffer):
 		obj.invalidateCache()
 		if self.isReady and obj != self.rootNVDAObject and not self._inVBuf(obj):
 			self._unplacedFocus = obj
+		pending = self._objPendingFocusBeforeActivate
+		before = getattr(pending, "_speakObjectPropertiesCache", {}).get("states")
 		try:
-			return super().event_gainFocus(obj, nextHandler)
+			result = super().event_gainFocus(obj, nextHandler)
+			# Browse mode reports activation changes on the wrapper it saved before the click.
+			# The focus wrapper for the same node may still have the old state. Remember exactly
+			# what was reported so the delayed state event only speaks a further change.
+			if pending is not None and pending is not obj and pending == obj:
+				reported = getattr(pending, "_speakObjectPropertiesCache", {}).get("states")
+				focused = getattr(obj, "_speakObjectPropertiesCache", {})
+				if reported is not None and reported != before and "states" in focused:
+					focused["states"] = reported
+			return result
 		finally:
 			# What this focus change entered is now replayed or left unsaid for good.
 			self._heldFocusEntered = ()

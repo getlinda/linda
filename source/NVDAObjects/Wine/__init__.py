@@ -404,6 +404,35 @@ class WineObject(NVDAObject):
 			)
 			speech.speakText(text, priority=priority)
 
+	def event_UIA_notification(
+		self,
+		notificationKind: int | None = None,
+		notificationProcessing: int | None = None,
+		displayString: str | None = None,
+		activityId: str | None = None,
+	) -> None:
+		"""Present explicit UIA messages even when live region announcements are disabled."""
+		import ui
+		from speech import sayAll
+
+		# Prism uses an explicitly empty MostRecent message to stop speech.
+		# A missing string or a whitespace-only announcement is not a stop request.
+		if not isinstance(displayString, str) or (displayString and not displayString.strip()):
+			return
+		# A game may have no focused accessible. Check the actual sender again at delivery.
+		if not arbitrator.shouldAcceptWineEvent(self.sessionId, "notification", self._snapshot):
+			return
+		priority = None
+		if notificationProcessing in (1, 3):  # ImportantMostRecent, MostRecent
+			if sayAll.SayAllHandler and sayAll.SayAllHandler.isRunning():
+				priority = speech.priorities.Spri.NOW
+			else:
+				speech.cancelSpeech()
+		elif notificationProcessing == 0:  # ImportantAll
+			priority = speech.priorities.Spri.NEXT
+		if displayString:
+			ui.message(displayString, speechPriority=priority)
+
 	def _get_TextInfo(self):
 		snap = self._ensureSnapshot()
 		if snap.get("hasText"):

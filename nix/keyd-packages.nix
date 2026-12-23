@@ -15,28 +15,43 @@
 let
   static = pkgs.pkgsStatic;
 
-  helper = static.rustPlatform.buildRustPackage {
+  # The helper only uses the system bus, including on X11.
+  dbus = static.dbus.override {
+    x11Support = false;
+    enableSystemd = false;
+  };
+
+  helper = static.stdenv.mkDerivation {
     pname = "linda-keyd";
-    inherit ((lib.importTOML ../engine/Cargo.toml).workspace.package) version;
-    # Without engine/.cargo, whose runner would put the tests in the rig.
+    inherit version;
     src = lib.fileset.toSource {
-      root = ../engine;
+      root = ../.;
       fileset = lib.fileset.unions [
-        ../engine/Cargo.toml
-        ../engine/Cargo.lock
-        ../engine/crates
+        ../meson.build
+        ../meson.options
+        ../source/buildVersion.py
+        ../engine/keyd
       ];
     };
-    cargoLock.lockFile = ../engine/Cargo.lock;
-    cargoBuildFlags = [
-      "--package"
-      "linda-keyd"
+    nativeBuildInputs = [
+      pkgs.meson
+      pkgs.ninja
+      pkgs.pkg-config
+      pkgs.python3
     ];
-    # Its logic, socket and watchdog against the mocked device layer, as the Meson build runs them.
-    cargoTestFlags = [
-      "--package"
-      "linda-keyd"
+    buildInputs = [ dbus static.libevdev ];
+    mesonFlags = [
+      "-Dprogram=false"
+      "-Dkeyd_only=true"
+      "-Dprefer_static=true"
     ];
+    doCheck = true;
+    mesonCheckFlags = [ "--suite" "engine" ];
+    installPhase = ''
+      runHook preInstall
+      install -Dm755 engine/keyd/linda-keyd "$out/bin/linda-keyd"
+      runHook postInstall
+    '';
 
     # Static: no program interpreter and no shared library named, so no distribution's loader or
     # libraries are asked for.
@@ -78,12 +93,11 @@ let
     fileset = lib.fileset.unions [
       ../meson.build
       ../meson.options
+      ../source/buildVersion.py
       ../linux/keyd
     ];
   };
 
-  # meson.build installs the three libraries with the helper from prebuilt_libraries and wants all
-  # four there; the libraries are empty stand-ins, taken out after the install.
   installed =
     libdir:
     pkgs.runCommand "linda-keyd-installed-${lib.replaceStrings [ "/" ] [ "-" ] libdir}"
@@ -91,16 +105,13 @@ let
         nativeBuildInputs = [
           pkgs.meson
           pkgs.ninja
+          pkgs.python3
         ];
       }
       ''
-        mkdir prebuilt
-        touch prebuilt/libnvdaVbuf.so prebuilt/libpwsink.so prebuilt/libbre_vbuf.so
-        cp ${helper}/bin/linda-keyd prebuilt/
         meson setup build ${mesonSource} --prefix=/usr --libdir=${libdir} \
-          -Dprogram=false -Dkeyd_service=true -Dprebuilt_libraries=$PWD/prebuilt
+          -Dprogram=false -Dkeyd_service=true -Dprebuilt_helpers=${helper}/bin
         DESTDIR=$out meson install -C build --no-rebuild
-        rm $out/usr/${libdir}/linda/lib*.so
       '';
 
   package =

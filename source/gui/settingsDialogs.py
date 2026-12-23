@@ -39,6 +39,7 @@ from linuxPlatform.resourceMonitor import gui as resourceMonitorGui
 from linuxPlatform.soundThemes import gui as soundThemesGui
 import logHandler
 import platformFeatures
+from linuxPlatform import tesseract
 from platformFeatures import Feature
 import queueHandler
 import requests
@@ -881,7 +882,7 @@ class GeneralSettingsPanel(SettingsPanel):
 		self.startOnLogonScreenCheckBox = wx.CheckBox(
 			self,
 			# Translators: The label for a setting in general settings to
-			# allow NVDA to come up on the login screen.
+			# allow NVDA to come up on the LightDM login screen.
 			label=_("Use Linda during sign-in (requires administrator privileges)"),
 		)
 		self.bindHelpEvent("GeneralSettingsStartOnLogOnScreen", self.startOnLogonScreenCheckBox)
@@ -890,94 +891,42 @@ class GeneralSettingsPanel(SettingsPanel):
 			self.startOnLogonScreenCheckBox.Disable()
 		settingsSizerHelper.addItem(self.startOnLogonScreenCheckBox)
 
-		self.copySettingsButton = wx.Button(
-			self,
-			label=_(
-				# Translators: The label for a button in general settings to copy
-				# current user settings to system settings for use on the sign-in screen.
-				"Copy saved settings for sign-in (requires administrator privileges)",
-			),
-		)
-		self.bindHelpEvent("GeneralSettingsCopySettings", self.copySettingsButton)
-		self.copySettingsButton.Bind(wx.EVT_BUTTON, self.onCopySettings)
-		if globalVars.appArgs.secure:
-			self.copySettingsButton.Disable()
-		settingsSizerHelper.addItem(self.copySettingsButton)
+		from linuxPlatform import gdmAutostart
 
-	def onCopySettings(self, evt):
-		import systemUtils
-
-		choices = (
-			("speech", _("Speech, voice and audio")),
-			("braille", _("Braille")),
-			("keyboard", _("Keyboard and input gestures")),
-			("general", _("General settings, navigation and formatting")),
-			("profiles", _("Apply the selected settings to saved profiles and copy their triggers")),
-			("dictionaries", _("Speech dictionaries")),
-		)
-		with wx.Dialog(self, title=_("Copy Settings")) as dialog:
-			layout = wx.BoxSizer(wx.VERTICAL)
-			layout.Add(
-				wx.StaticText(
-					dialog,
-					label=_(
-						"Choose saved settings to use during sign-in. This replaces the previous copy.\n"
-						"Other users can read the copied settings. Add-ons and Remote Access are excluded.",
-					),
-				),
-				flag=wx.ALL,
-				border=10,
-			)
-			boxes = {}
-			for key, label in choices:
-				box = boxes[key] = wx.CheckBox(dialog, label=label)
-				box.SetValue(key not in ("profiles", "dictionaries"))
-				layout.Add(box, flag=wx.LEFT | wx.RIGHT | wx.BOTTOM, border=10)
-			buttons = dialog.CreateButtonSizer(wx.OK | wx.CANCEL)
-			proceed = dialog.FindWindowById(wx.ID_OK, dialog)
-			proceed.SetLabel(_("&Continue"))
-			dialog.Bind(
-				wx.EVT_CHECKBOX, lambda evt: proceed.Enable(any(b.IsChecked() for b in boxes.values()))
-			)
-			layout.Add(buttons, flag=wx.EXPAND | wx.ALL, border=10)
-			dialog.SetSizerAndFit(layout)
-			dialog.CenterOnParent()
-			boxes["speech"].SetFocus()
-			if dialog.ShowModal() != wx.ID_OK:
-				return
-			groups = tuple(key for key, box in boxes.items() if box.IsChecked())
-		progress = gui.IndeterminateProgressDialog(
-			self, _("Copy Settings"), _("Copying settings for sign-in…")
-		)
-		try:
-			try:
-				ui.message(_("Copying settings for sign-in…"))
-				systemUtils.ExecAndPump(config.setSystemConfigToCurrentConfig, groups)
-			finally:
-				progress.done()
-		except (OSError, PermissionError, RuntimeError) as e:
-			log.warning("Could not copy settings to system configuration", exc_info=True)
-			gui.messageBox(
-				str(e),
-				# Translators: The title of an error dialog when copying settings fails.
-				_("Error Copying"),
-				style=wx.OK | wx.ICON_ERROR,
-				parent=self,
-			)
-			return
-		gui.messageBox(
-			# Translators: A message shown after user settings are copied to the system configuration.
-			_(
-				"Settings copied successfully. To start Linda during sign-in, "
-				"select Use Linda during sign-in and press OK in Settings.",
-			),
-			# Translators: The title of a success dialog after copying user settings.
-			_("Success"),
-			style=wx.OK,
-			parent=self,
-		)
+		self.startAtGdmCheckBox = None
+		if not globalVars.appArgs.secure and gdmAutostart.isAvailable():
+			# Translators: A system-wide setting for starting Linda before signing in to GNOME.
+			self.startAtGdmCheckBox = wx.CheckBox(self, label=_("Start Linda at the &GNOME login screen"))
+			self.startAtGdmCheckBox.SetValue(gdmAutostart.isEnabled())
+			settingsSizerHelper.addItem(self.startAtGdmCheckBox)
+			self.bindHelpEvent("GeneralSettingsStartAtGdm", self.startAtGdmCheckBox)
 
 	def onSave(self):
+		from subprocess import SubprocessError
+
+		from linuxPlatform import gdmAutostart
+		from systemUtils import ExecAndPump
+
+		if (
+			self.startAtGdmCheckBox is not None
+			and (enableGdm := self.startAtGdmCheckBox.IsChecked()) != gdmAutostart.isEnabled()
+		):
+			dialog = wx.GetTopLevelParent(self)
+			try:
+				dialog.Disable()
+				try:
+					# Keep reading the desktop while the administrator authentication dialog is open.
+					ExecAndPump(gdmAutostart.setEnabled, enableGdm)
+				finally:
+					dialog.Enable()
+			except (OSError, SubprocessError):
+				self.startAtGdmCheckBox.SetValue(gdmAutostart.isEnabled())
+				wx.CallAfter(
+					gui.message.MessageDialog.alert,
+					# Translators: An error shown when the attempt to change the GDM setting failed.
+					_("Could not change the GNOME login screen setting."),
+					self.startAtGdmCheckBox.GetLabelText(),
+				)
 		if (
 			not languageHandler.isLanguageForced()
 			or self.languageList.GetSelection() != len(self.languageNames) - 1
@@ -3583,6 +3532,11 @@ class AudioPanel(SettingsPanel):
 			initial=config.conf["audio"]["audioAwakeTime"],
 		)
 		self.bindHelpEvent("AudioAwakeTime", self.audioAwakeTimeEdit)
+		# Translators: An opt-in setting for restoring the desktop mixer's settings for Linda.
+		label = _("Let PipeWire remember volume and mute for Linda (requires restart)")
+		self.rememberPipeWireVolume = sHelper.addItem(wx.CheckBox(self, label=label))
+		self.rememberPipeWireVolume.SetValue(config.conf["audio"]["rememberPipeWireVolume"])
+		self.bindHelpEvent("RememberPipeWireVolume", self.rememberPipeWireVolume)
 
 	def onSave(self):
 		selectedOutputDevice = self._deviceIds[self.deviceList.GetSelection()]
@@ -3602,6 +3556,7 @@ class AudioPanel(SettingsPanel):
 		config.conf["audio"]["soundVolumeFollowsVoice"] = self.soundVolFollowCheckBox.IsChecked()
 		config.conf["audio"]["soundVolume"] = self.soundVolSlider.GetValue()
 		config.conf["audio"]["audioAwakeTime"] = self.audioAwakeTimeEdit.GetValue()
+		config.conf["audio"]["rememberPipeWireVolume"] = self.rememberPipeWireVolume.IsChecked()
 
 	def onPanelActivated(self):
 		self._onSoundVolChange(None)
@@ -4035,6 +3990,53 @@ class RemoteSettingsPanel(SettingsPanel):
 				_remoteClient.initialize()
 			elif not enabled and _remoteClient.remoteRunning():
 				_remoteClient.terminate()
+
+
+class TesseractOcrPanel(SettingsPanel):
+	# Translators: The title of the OCR panel.
+	title = _("Tesseract OCR")
+	helpId = "Win10OcrSettings"
+
+	def makeSettings(self, settingsSizer):
+		sHelper = guiHelper.BoxSizerHelper(self, sizer=settingsSizer)
+		# Asked again, in case a language has been installed since it was last asked for.
+		self.languageCodes = tesseract.getLanguages(refresh=True)
+		reason = tesseract.getUnavailableReason()
+		if reason:
+			sHelper.addItem(wx.StaticText(self, label=reason))
+		# Translators: Label for an option in the OCR settings panel.
+		languageLabel = _("Recognition &language:")
+		self.languageChoice = sHelper.addLabeledControl(
+			languageLabel,
+			wx.Choice,
+			choices=[tesseract.getLanguageDescription(lang) for lang in self.languageCodes],
+		)
+		self.bindHelpEvent("Win10OcrSettingsRecognitionLanguage", self.languageChoice)
+		self._shownLanguage = None
+		if self.languageCodes:
+			self._shownLanguage = tesseract.getConfigLanguage()
+			self.languageChoice.Selection = self.languageCodes.index(self._shownLanguage)
+		else:
+			self.languageChoice.Disable()
+
+		# Translators: Label for an option in the OCR settings panel.
+		autoRefreshText = _("Periodically &refresh recognized content")
+		self.autoRefreshCheckbox = sHelper.addItem(wx.CheckBox(self, label=autoRefreshText))
+		self.bindHelpEvent("Win10OcrSettingsAutoRefresh", self.autoRefreshCheckbox)
+		self.autoRefreshCheckbox.SetValue(config.conf["tesseractOcr"]["autoRefresh"])
+
+		# Translators: The label for a setting in OCR settings to automatically say all on result.
+		autoSayAllText = _("Automatically say all on result")
+		self.autoSayAllOnResultCheckbox = sHelper.addItem(wx.CheckBox(self, label=autoSayAllText))
+		self.bindHelpEvent("Win10OcrSettingsAutoSayAllOnResult", self.autoSayAllOnResultCheckbox)
+		self.autoSayAllOnResultCheckbox.SetValue(config.conf["tesseractOcr"]["autoSayAllOnResult"])
+
+	def onSave(self):
+		# Only a language the person changed is saved: the one shown at first may be a default.
+		if self.languageCodes and self.languageCodes[self.languageChoice.Selection] != self._shownLanguage:
+			config.conf["tesseractOcr"]["language"] = self.languageCodes[self.languageChoice.Selection]
+		config.conf["tesseractOcr"]["autoRefresh"] = self.autoRefreshCheckbox.IsChecked()
+		config.conf["tesseractOcr"]["autoSayAllOnResult"] = self.autoSayAllOnResultCheckbox.IsChecked()
 
 
 class AdvancedPanelControls(
@@ -4773,6 +4775,17 @@ class BrailleSettingsSubPanel(AutoSettingsMixin, SettingsPanel):
 	def getSettings(self) -> AutoSettings:
 		return self.driver
 
+	@staticmethod
+	def _selectTable(choice: wx.Choice, tables: list[brailleTables.BrailleTable], saved: str) -> int:
+		"""Show Automatic for unavailable tables. Preserve the preference until the user changes it."""
+		choice.Enable(bool(tables))
+		try:
+			selection = tables.index(brailleTables.getTable(saved)) + 1 if saved != "auto" else 0
+		except (LookupError, ValueError):
+			selection = 0
+		choice.SetSelection(selection)
+		return selection
+
 	def makeSettings(self, settingsSizer):
 		shouldDebugGui = gui._isDebug()
 		startTime = 0 if not shouldDebugGui else time.time()
@@ -4785,24 +4798,15 @@ class BrailleSettingsSubPanel(AutoSettingsMixin, SettingsPanel):
 		# Translators: The label for a setting in braille settings to select the output table (the braille table used to read braille text on the braille display).
 		outputsLabelText = _("&Output table:")
 		self.outTables = [table for table in tables if table.output]
-		self.outTableNames = [table.fileName for table in self.outTables]
-		outTableForCurLangIndex = self.outTableNames.index(
-			brailleTables.getDefaultTableForCurLang(brailleTables.TableType.OUTPUT),
-		)
-		self.outTableForCurLang = self.outTables[outTableForCurLangIndex]
+		self.outTableForCurLang = brailleTables.getConfiguredTable("auto", brailleTables.TableType.OUTPUT)
 		# Translators: An option in Braille settings to select a braille table automatically, according to the current language.
 		outTableChoices = [_("Automatic ({name})").format(name=self.outTableForCurLang.displayName)]
 		outTableChoices.extend([table.displayName for table in self.outTables])
 		self.outTableList = sHelper.addLabeledControl(outputsLabelText, wx.Choice, choices=outTableChoices)
 		self.bindHelpEvent("BrailleSettingsOutputTable", self.outTableList)
-		try:
-			if config.conf["braille"]["translationTable"] == "auto":
-				selection = 0
-			else:
-				selection = self.outTables.index(braille.handler.table) + 1
-			self.outTableList.SetSelection(selection)
-		except:  # noqa: E722
-			log.exception()
+		self._outTableSelection = self._selectTable(
+			self.outTableList, self.outTables, config.conf["braille"]["translationTable"]
+		)
 		if shouldDebugGui:
 			timePassed = time.time() - startTime
 			log.debug(
@@ -4812,24 +4816,15 @@ class BrailleSettingsSubPanel(AutoSettingsMixin, SettingsPanel):
 		# Translators: The label for a setting in braille settings to select the input table (the braille table used to type braille characters on a braille keyboard).
 		inputLabelText = _("&Input table:")
 		self.inTables = [table for table in tables if table.input]
-		self.inTableNames = [table.fileName for table in self.inTables]
-		inTableForCurLangIndex = self.inTableNames.index(
-			brailleTables.getDefaultTableForCurLang(brailleTables.TableType.INPUT),
-		)
-		self.inTableForCurLang = self.inTables[inTableForCurLangIndex]
+		self.inTableForCurLang = brailleTables.getConfiguredTable("auto", brailleTables.TableType.INPUT)
 		# Translators: An option in Braille settings to select a braille table automatically, according to the current language.
 		inTableChoices = [_("Automatic ({name})").format(name=self.inTableForCurLang.displayName)]
 		inTableChoices.extend([table.displayName for table in self.inTables])
 		self.inTableList = sHelper.addLabeledControl(inputLabelText, wx.Choice, choices=inTableChoices)
 		self.bindHelpEvent("BrailleSettingsInputTable", self.inTableList)
-		try:
-			if config.conf["braille"]["inputTable"] == "auto":
-				selection = 0
-			else:
-				selection = self.inTables.index(braille.input.handler.table) + 1
-			self.inTableList.SetSelection(selection)
-		except:  # noqa: E722
-			log.exception()
+		self._inTableSelection = self._selectTable(
+			self.inTableList, self.inTables, config.conf["braille"]["inputTable"]
+		)
 		if shouldDebugGui:
 			timePassed = time.time() - startTime
 			log.debug(
@@ -5178,16 +5173,22 @@ class BrailleSettingsSubPanel(AutoSettingsMixin, SettingsPanel):
 		config.conf["braille"]["useChineseWordSegmentation"] = (
 			self.useChineseWordSegmentationCheckBox.IsChecked()
 		)
-		if self.outTableList.GetSelection() > 0:
-			braille.handler.table = self.outTables[self.outTableList.GetSelection() - 1]
-		else:
-			braille.handler.table = self.outTableForCurLang
-			config.conf["braille"]["translationTable"] = "auto"
-		if self.inTableList.GetSelection():
-			braille.input.handler.table = self.inTables[self.inTableList.GetSelection() - 1]
-		else:
-			braille.input.handler.table = self.inTableForCurLang
-			config.conf["braille"]["inputTable"] = "auto"
+		selection = self.outTableList.GetSelection()
+		if selection != self._outTableSelection:
+			if selection > 0:
+				braille.handler.table = self.outTables[selection - 1]
+			elif self.outTables:
+				braille.handler.table = self.outTableForCurLang
+				config.conf["braille"]["translationTable"] = "auto"
+			self._outTableSelection = selection
+		selection = self.inTableList.GetSelection()
+		if selection != self._inTableSelection:
+			if selection > 0:
+				braille.input.handler.table = self.inTables[selection - 1]
+			elif self.inTables:
+				braille.input.handler.table = self.inTableForCurLang
+				config.conf["braille"]["inputTable"] = "auto"
+			self._inTableSelection = selection
 		mode = list(BrailleMode)[self.brailleModes.GetSelection()]
 		config.conf["braille"]["mode"] = mode.value
 		braille.handler.mainBuffer.clear()
@@ -5925,6 +5926,9 @@ class NVDASettingsDialog(MultiCategorySettingsDialog):
 	# add-on update related controls.
 	if not globalVars.appArgs.secure:
 		categoryClasses.append(AddonStorePanel)
+	# Listed whether or not tesseract is installed: the panel says what is missing.
+	if platformFeatures.isSupported(Feature.CONTENT_RECOGNITION):
+		categoryClasses.append(TesseractOcrPanel)
 	# And finally the Advanced panel which should always be last.
 	if not globalVars.appArgs.secure:
 		categoryClasses.append(AdvancedPanel)

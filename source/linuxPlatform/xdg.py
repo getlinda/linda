@@ -4,16 +4,11 @@ import configparser
 import os
 import shutil
 import subprocess
-import tempfile
 
 #: The name of the directory Linda keeps under each XDG base directory.
 appDirName = "linda"
 #: What that directory was called while the program was Basedreader.
 formerAppDirName = "basedreader"
-#: Environment variable overriding the system-wide login screen configuration directory.
-SYSTEM_CONFIG_DIR_VARIABLE = "LINDA_SYSTEM_CONFIG_DIR"
-#: System-wide configuration directory used on the login screen when present.
-DEFAULT_SYSTEM_CONFIG_DIR = "/etc/linda/systemConfig"
 
 
 def _baseDir(variable: str, default: str) -> str:
@@ -45,34 +40,6 @@ def configDirs() -> list[str]:
 def userConfigDir() -> str:
 	"""The directory that holds the user's NVDA configuration: nvda.ini, profiles, add-ons."""
 	return os.path.join(configHome(), appDirName)
-
-
-def systemConfigDir() -> str:
-	"""The directory holding the system-wide configuration used on the login screen."""
-	override = os.environ.get(SYSTEM_CONFIG_DIR_VARIABLE, "")
-	if override and os.path.isabs(override):
-		return override
-	return DEFAULT_SYSTEM_CONFIG_DIR
-
-
-def greeterConfigDir() -> tuple[str, bool]:
-	"""Choose the configuration directory for a display manager greeter session.
-
-	Uses the system-wide configuration when present and readable; otherwise uses the greeter user's
-	own configuration directory if writable, or a private temporary directory when the greeter user's
-	home is missing or read-only.
-
-	:return: ``(path, isTemporary)``.
-	"""
-	sysCfg = systemConfigDir()
-	if os.path.isdir(sysCfg) and not os.path.islink(sysCfg) and os.access(sysCfg, os.R_OK | os.X_OK):
-		return sysCfg, False
-	userCfg = userConfigDir()
-	if _isUsableDir(userCfg):
-		return userCfg, False
-	runtimeDir = os.environ.get("XDG_RUNTIME_DIR", "")
-	tempBase = runtimeDir if os.path.isabs(runtimeDir) and _isUsableDir(runtimeDir) else None
-	return tempfile.mkdtemp(prefix="linda-greeter-", dir=tempBase), True
 
 
 def userStateDir() -> str:

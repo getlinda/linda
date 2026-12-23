@@ -421,6 +421,8 @@ CAPTURE_TIMEOUT = 0.1
 #: Seconds a press taken for one the X server will hold waits for it to be held; it is not when
 #: another program had the keyboard grabbed as the key went down, or when a key before it was replayed.
 CAPTURE_EXPIRY = 0.25
+#: A competing X client can release a document shortcut after the mode transition.
+CAPTURE_RETRY = 0.25
 #: What a grab was made for, which says what becomes of a press under it that NVDA does not answer in
 #: time: an NVDA key's, kept for NVDA, or browse mode's, replayed to the application.
 NVDA_GRAB, CAPTURE_GRAB = "nvda", "capture"
@@ -885,6 +887,8 @@ class X11KeySource:
 		self._modeSets: dict[str, dict[int, set[int]]] = {}
 		#: Key code: the modifier masks it is captured with now, the lock combinations among them.
 		self._captured: dict[int, set[int]] = {}
+		#: When to retry document grabs refused on this window, if any.
+		self._captureRetryAt: float | None = None
 		#: The window the captured keys are grabbed on: the one with the keyboard focus.
 		self._captureWindow = None
 		#: Whether that window has the focus; the keys stay grabbed there while it has not, taking none.
@@ -1132,7 +1136,7 @@ class X11KeySource:
 			raise
 
 	def _reconnect(self) -> bool:
-		"""Connect again after the X server closed the connection, and take back every key taken."""
+		"""Replace a closed or out-of-sync connection and take back every key taken."""
 		self._captureState = NO_CAPTURE
 		self._stopGuard()
 		try:
@@ -1215,11 +1219,22 @@ class X11KeySource:
 			while not self._stopping:
 				try:
 					self._serve()
-				except (error.ConnectionClosedError, OSError):
+				except (error.ConnectionClosedError, OSError, RuntimeError) as exc:
 					if self._stopping:
 						break
-					# The guard closes it when this process stopped answering while it held the keyboard.
-					log.warning("The X server closed the key source's connection; connecting again")
+					if isinstance(exc, RuntimeError):
+						# python-xlib uses plain RuntimeError when it cannot match a reply to a request.
+						# The reply is still in its buffer, so only a new connection can be used.
+						if not str(exc).startswith(
+							("Expected reply for request ", "Request reply to unknown request.")
+						):
+							raise
+						log.warning(
+							"Xlib lost track of replies on the key source's connection, connecting again"
+						)
+					else:
+						# The guard closes it when this process stops answering while it holds the keyboard.
+						log.warning("The X server closed the key source's connection; connecting again")
 					if not self._reconnect():
 						break
 		except Exception:
@@ -1845,6 +1860,12 @@ class X11KeySource:
 		as a release of a press it never had, which a video player acts on as Space goes up. A grab of the
 		same client takes the passive one's place, held as it was, and goes on until _onKeptRelease lets
 		go of it."""
+		if self._held:
+			# The whole keyboard is this source's already, as while Remote Access sends the keys to the
+			# other computer, and no key reaches an application. A grab of its own in place of the hold's
+			# would freeze the keyboard, as nothing answers it while it is held: the X server would keep
+			# every key typed meanwhile, and give them all to the application as the hold ends.
+			return
 		if self._keptHold is not None:
 			if held.device == self._keptHold:
 				self._keptKeys.add(held.keycode)
@@ -2029,7 +2050,7 @@ class X11KeySource:
 				repeat=repeat,
 				reachedApplication=not self._held and (not underGrab if isUp else ticket is None),
 				text=text,
-				# A dead key types its accent into the next character, and is masked in the log as it is.
+				# A dead key counts as typing. Its accent goes into the next character.
 				typing=(bool(text) and text.isprintable() or dead) and not effective & COMMAND_MODS,
 				time=arrival,
 				captured=ticket is not None,
@@ -2594,8 +2615,7 @@ class X11KeySource:
 
 	def _setCapture(self, mode: CaptureMode, processID: int | None = None) -> None:
 		# Asked again and again while the focus is in a document: the grabs follow the focus, which
-		# may have gone to another window since they were made. Both modes' keys are grabbed in either,
-		# so a change between them changes no grab.
+		# may have gone to another window since they were made. Both modes' keys are grabbed in either.
 		self._documentPending = None
 		window = self._captureWindow
 		# NVDA's focus follows the keyboard's to another window only once that window's application has
@@ -2618,6 +2638,14 @@ class X11KeySource:
 		):
 			self._applyCapture(mode)
 		else:
+			if (
+				window is not None
+				and self._captureRetryAt is not None
+				and (mode != self._captureMode or time.monotonic() >= self._captureRetryAt)
+			):
+				# Retry only missing combinations. Do this immediately on a mode switch
+				# and periodically while another client still holds the shortcut.
+				self._finishCaptureGrabs(self._queueCaptureGrabs(window, self._grabSet()))
 			self._captureMode = mode
 			self._logCapture(mode if window is not None else "off")
 
@@ -2755,9 +2783,12 @@ class X11KeySource:
 		:param processID: The process of the document NVDA's mode comes from, when known.
 		"""
 		away = self._windowPid(window)
-		if processID and away and processID != away and processID != self._clientPid(window):
-			# NVDA's focus has reached another application's document; its window is where the keys go.
-			return False
+		if processID and processID != away:
+			# XRes can identify the old window's process even when it omits _NET_WM_PID.
+			client = self._clientPid(window)
+			if (away or client) and processID != client:
+				# NVDA's focus has reached another application's document; its window is where the keys go.
+				return False
 		return self._otherProcess(window, self._focusWindow())
 
 	def _otherProcess(self, window, other) -> bool:
@@ -2848,8 +2879,35 @@ class X11KeySource:
 			if self._keysWindow is None or window.id != self._keysWindow.id:
 				window.change_attributes(event_mask=X.NoEventMask, onerror=gone)
 		self._captured = {}
+		self._captureRetryAt = None
 		self._captureFocused = False
 		self._dormantMode = None
+
+	def _queueCaptureGrabs(
+		self, window, wanted: dict[int, set[int]]
+	) -> list[tuple[int, list[int], list[_XIPassiveGrabDevice]]]:
+		pending = []
+		for keycode, bases in wanted.items():
+			masks = {base | lock for base in bases for lock in LOCK_COMBINATIONS}
+			mods = sorted(masks.difference(self._captured.get(keycode, ())))
+			if mods:
+				pending.append((keycode, mods, self._xiPassiveGrab(window, keycode, mods)))
+		return pending
+
+	def _finishCaptureGrabs(self, pending: list[tuple[int, list[int], list[_XIPassiveGrabDevice]]]) -> int:
+		self._display.flush()
+		refused = 0
+		for keycode, mods, requests in pending:
+			failed = self._xiGrabFailed(requests)
+			if failed is None:
+				refused += len(mods)
+			else:
+				refused += len(failed)
+				succeeded = set(mods) - failed
+				if succeeded:
+					self._captured.setdefault(keycode, set()).update(succeeded)
+		self._captureRetryAt = time.monotonic() + CAPTURE_RETRY if refused else None
+		return refused
 
 	def _applyCapture(self, mode: CaptureMode) -> None:
 		self._captureMode = mode
@@ -2861,11 +2919,7 @@ class X11KeySource:
 			d.sync()
 			self._logCapture("off")
 			return
-		pending: list[tuple[int, list[int], list[_XIPassiveGrabDevice]]] = []
-		for keycode, bases in wanted.items():
-			mods = sorted({base | lock for base in bases for lock in LOCK_COMBINATIONS})
-			if mods:
-				pending.append((keycode, mods, self._xiPassiveGrab(window, keycode, mods)))
+		pending = self._queueCaptureGrabs(window, wanted)
 		self._captureWindow = window
 		self._captureWindowProcess = self._windowPid(window)
 		self._captureClientProcess = self._clientPid(window)
@@ -2879,17 +2933,7 @@ class X11KeySource:
 				onerror=error.CatchError(error.BadWindow),
 			)
 		# The window has the focus, which the NVDA keys follow too, the more surely for a second look.
-		d.flush()
-		refused = 0
-		for keycode, mods, requests in pending:
-			failed = self._xiGrabFailed(requests)
-			if failed is None:
-				refused += len(mods)
-			else:
-				refused += len(failed)
-				succeeded = set(mods) - failed
-				if succeeded:
-					self._captured[keycode] = succeeded
+		refused = self._finishCaptureGrabs(pending)
 		self._followFocus()
 		if refused:
 			log.debugWarning(f"{refused} key combinations for {mode} mode are held by another program")

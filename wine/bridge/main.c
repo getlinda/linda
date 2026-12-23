@@ -768,9 +768,15 @@ void bridge_snapshot_to_json(const bridge_snapshot_t *snap, linda_json_buf_t *jb
 		linda_json_buf_append_cstr(jb, ",\"livePoliteness\":");
 		linda_json_buf_append_str(jb, snap->live_politeness);
 	}
-	if (snap->has_live_text && snap->live_text[0]) {
+	if (snap->has_live_text && (snap->live_text[0] || snap->has_notification)) {
 		linda_json_buf_append_cstr(jb, ",\"liveText\":");
 		bridge_json_append_wstr(jb, snap->live_text);
+	}
+	if (snap->has_notification) {
+		linda_json_buf_append_cstr(jb, ",\"notificationKind\":");
+		linda_json_buf_append_i64(jb, (int64_t)snap->notification_kind);
+		linda_json_buf_append_cstr(jb, ",\"notificationProcessing\":");
+		linda_json_buf_append_i64(jb, (int64_t)snap->notification_processing);
 	}
 	if (snap->vbuf_doc_handle > 0 && snap->vbuf_id > 0) {
 		linda_json_buf_append_cstr(jb, ",\"vbufDocHandle\":");

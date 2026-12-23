@@ -1,4 +1,4 @@
-"""The engine's document renderer (engine/crates/vbufengine), loaded into NVDA's process.
+"""The engine's document renderer (engine/vbufengine), loaded into NVDA's process.
 
 It walks a document over its own peer-to-peer connection to the application and returns the render
 stream libnvdaVbuf builds, as UTF-16 code units in the engine's memory, which linuxPlatform.vbufLib
@@ -174,6 +174,17 @@ def render(
 	if not ok or not pointer.value:
 		raise RuntimeError(f"the engine could not render {busName} {docPath}: {details.get('error')}")
 	return Rendered(Stream(pointer.value, length.value), details)
+
+
+def infoForLog(info: dict) -> dict:
+	"""Keep engine measurements and the calls and signals behind them. The full metadata
+	includes the document URL, which browse mode needs but which can contain private data.
+	"""
+	return {
+		key: value
+		for key, value in info.items()
+		if isinstance(value, (int, float)) or key in ("signals", "slowestCall")
+	}
 
 
 def logTransport(log, busName: str, info: dict) -> None:

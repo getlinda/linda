@@ -65,6 +65,7 @@ schemaVersion = integer(min=0, default={latestSchemaVersion})
 	soundVolumeFollowsVoice = boolean(default=false)
 	soundVolume = integer(default=100, min=0, max=100)
 	audioAwakeTime = integer(default=30, min=0, max=3600)
+	rememberPipeWireVolume = boolean(default=false)
 	whiteNoiseVolume = integer(default=0, min=0, max=100)
 	soundSplitState = integer(default=0)
 	includedSoundSplitModes = int_list(default=list(0, 2, 3))
@@ -354,7 +355,7 @@ schemaVersion = integer(min=0, default={latestSchemaVersion})
 	bdDetect = boolean(default=False)
 	magnifier = boolean(default=False)
 
-[uwpOcr]
+[tesseractOcr]
 	language = string(default="")
 	autoRefresh = boolean(default=false)
 	autoRefreshInterval = integer(default=1500, min=100)

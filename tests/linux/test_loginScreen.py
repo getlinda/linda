@@ -1,7 +1,6 @@
-"""Tests for cross-distro login screen registration, systemConfig security, and greeter fallback."""
+"""Tests for LightDM login screen registration, path checks, and greeter fallback."""
 
 import os
-import stat
 import subprocess
 from pathlib import Path
 
@@ -9,7 +8,6 @@ import harness
 import pytest
 
 loginScreen = harness._loadFile("loginScreen", harness.SOURCE / "linuxPlatform/loginScreen.py")
-xdg = harness._loadFile("xdg", harness.SOURCE / "linuxPlatform/xdg.py")
 
 
 def installReader(root: Path) -> Path:
@@ -89,159 +87,15 @@ def test_detectAndConfigureLightdmSlick(tmp_path: Path) -> None:
 	assert slick.read_text() == original
 
 
-def test_detectAndConfigureGdm(tmp_path: Path) -> None:
-	(tmp_path / "etc" / "gdm3").mkdir(parents=True)
-	assert loginScreen.detectDisplayManagers(str(tmp_path)) == ["gdm"]
+def test_nonLightdmDisplayManagerIsRejected(tmp_path: Path) -> None:
+	(tmp_path / "etc/gdm3").mkdir(parents=True)
+	assert loginScreen.detectDisplayManagers(str(tmp_path)) == []
 	assert not loginScreen.isEnabled(str(tmp_path))
-
-	installReader(tmp_path)
-	legacy = tmp_path / "etc/dconf/db/gdm.d/50-linda"
-	legacy.parent.mkdir(parents=True)
-	legacy.write_text("screen-reader-enabled=true")
-	assert not loginScreen.isEnabled(str(tmp_path))
-	loginScreen.setEnabled(True, root=str(tmp_path))
-	assert loginScreen.isEnabled(str(tmp_path))
-	assert not legacy.exists()
-	unit = tmp_path / "etc/systemd/user/linda-gdm.service"
-	assert "ExecStart=/usr/local/bin/linda --secure --disable-addons" in unit.read_text()
-	assert "ConditionUser=|Debian-gdm" in unit.read_text()
-	loginScreen.setEnabled(False, root=str(tmp_path))
-	assert not loginScreen.isEnabled(str(tmp_path))
-	assert not unit.exists()
+	with pytest.raises(loginScreen.LoginScreenError, match="LightDM"):
+		loginScreen.setEnabled(True, root=str(tmp_path))
 
 
-def test_detectAndConfigureSddm(tmp_path: Path) -> None:
-	dmLink = tmp_path / "etc" / "systemd" / "system" / "display-manager.service"
-	dmLink.parent.mkdir(parents=True)
-	os.symlink("/usr/lib/systemd/system/sddm.service", dmLink)
-
-	assert loginScreen.detectDisplayManagers(str(tmp_path)) == ["sddm"]
-	installReader(tmp_path)
-	loginScreen.setEnabled(True, root=str(tmp_path))
-	assert loginScreen.isEnabled(str(tmp_path))
-	dropin = tmp_path / "etc" / "sddm.conf.d" / "50-linda-a11y.conf"
-	assert "QT_ACCESSIBILITY=1" in dropin.read_text(encoding="utf-8")
-	unit = tmp_path / "etc/systemd/user/linda-sddm.service"
-	assert "ConditionUser=sddm" in unit.read_text()
-	assert "ExecStart=/usr/local/bin/linda --sddm-greeter" in unit.read_text()
-	unit.unlink()
-	assert not loginScreen.isEnabled(str(tmp_path))
-
-	loginScreen.setEnabled(False, root=str(tmp_path))
-	assert not loginScreen.isEnabled(str(tmp_path))
-	assert not dropin.exists()
-
-
-def test_copySystemConfigSecurity(tmp_path: Path) -> None:
-	src = tmp_path / "userConfig"
-	dest = tmp_path / "etc" / "linda" / "systemConfig"
-	(src / "profiles").mkdir(parents=True)
-	(src / "speechDicts").mkdir(parents=True)
-	(src / "scratchpad").mkdir(parents=True)
-	(src / "addons" / "evilAddon").mkdir(parents=True)
-	(src / "cache").mkdir(parents=True)
-
-	(src / "nvda.ini").write_text("[speech]\nsynth=espeak\n", encoding="utf-8")
-	(src / "profiles" / "work.ini").write_text("[speech]\n", encoding="utf-8")
-	(src / "speechDicts" / "default.dic").write_text("# dict\n", encoding="utf-8")
-	(src / "scratchpad" / "hack.py").write_text("print('pwn')\n", encoding="utf-8")
-	(src / "addons" / "evilAddon" / "globalPlugin.py").write_text("print('pwn')\n", encoding="utf-8")
-	(src / "cache" / "state.pickle").write_bytes(b"123")
-	(src / "bad.py").write_text("import os\n", encoding="utf-8")
-	(src / "bad.so").write_bytes(b"\x7fELF")
-	os.symlink("/etc/passwd", src / "leak.ini")
-
-	loginScreen.copySystemConfig(str(src), str(dest), expectedOwnerUid=os.getuid())
-
-	assert "synth = espeak" in (dest / "nvda.ini").read_text(encoding="utf-8")
-	assert (dest / "profiles" / "work.ini").is_file()
-	assert (dest / "speechDicts" / "default.dic").is_file()
-	assert not (dest / "scratchpad").exists()
-	assert not (dest / "addons").exists()
-	assert not (dest / "cache").exists()
-	assert not (dest / "bad.py").exists()
-	assert not (dest / "bad.so").exists()
-	assert not (dest / "leak.ini").exists()
-	assert stat.S_IMODE((dest / "nvda.ini").stat().st_mode) == 0o644
-	assert stat.S_IMODE(dest.stat().st_mode) == 0o755
-
-	with pytest.raises(PermissionError):
-		loginScreen.copySystemConfig(str(src), str(dest), expectedOwnerUid=os.getuid() + 1)
-
-	symlinkSrc = tmp_path / "symlinkSrc"
-	os.symlink(src, symlinkSrc)
-	with pytest.raises(loginScreen.LoginScreenError):
-		loginScreen.copySystemConfig(str(symlinkSrc), str(dest))
-
-
-def test_greeterConfigDirSelectionAndFallback(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-	sysCfg = tmp_path / "systemConfig"
-	sysCfg.mkdir()
-	monkeypatch.setenv(xdg.SYSTEM_CONFIG_DIR_VARIABLE, str(sysCfg))
-	path, isTemp = xdg.greeterConfigDir()
-	assert path == str(sysCfg)
-	assert not isTemp
-
-	# When systemConfig is absent and user config is writable, use userConfigDir.
-	monkeypatch.setenv(xdg.SYSTEM_CONFIG_DIR_VARIABLE, str(tmp_path / "missingSystemConfig"))
-	userHome = tmp_path / "configHome"
-	monkeypatch.setenv("XDG_CONFIG_HOME", str(userHome))
-	path, isTemp = xdg.greeterConfigDir()
-	assert path == str(userHome / xdg.appDirName)
-	assert not isTemp
-
-	# When user config is not writable, fall back to a temporary directory.
-	readonlyFile = tmp_path / "notADir"
-	readonlyFile.write_text("x", encoding="utf-8")
-	monkeypatch.setenv("XDG_CONFIG_HOME", str(readonlyFile))
-	monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
-	(tmp_path / "runtime").mkdir()
-	path, isTemp = xdg.greeterConfigDir()
-	assert isTemp
-	assert os.path.isdir(path)
-	os.rmdir(path)
-
-
-def test_sddmJoinsOnlyMarkedGreeterDisplay(tmp_path):
-	display = harness._loadFile("displayServer", harness.SOURCE / "linuxPlatform/displayServer.py")
-	process = tmp_path / "123"
-	process.mkdir()
-	(process / "exe").symlink_to("/usr/bin/sddm-greeter-qt6")
-	env = process / "environ"
-	env.write_bytes(b"DISPLAY=:2\0DBUS_SESSION_BUS_ADDRESS=unix:path=/test\0UNRELATED=omit\0")
-	assert display.sddmDisplayEnvironment(str(tmp_path)) is None
-	env.write_bytes(env.read_bytes() + b"LINDA_SDDM_GREETER=1\0")
-	assert display.sddmDisplayEnvironment(str(tmp_path)) == {
-		"DISPLAY": ":2",
-		"DBUS_SESSION_BUS_ADDRESS": "unix:path=/test",
-	}
-
-
-def test_copyOnlySelectedSectionsAndKeepLastGoodCopy(tmp_path):
-	src = tmp_path / "settings"
-	src.mkdir()
-	dest = tmp_path / "systemConfig"
-	ini = src / "nvda.ini"
-	ini.write_text(
-		"schemaVersion = 25\n[speech]\nsynth = openevv\n[[openevv]]\nvoice = 123\n"
-		"[remote]\n[[controlServer]]\nkey = private\n[keyboard]\nkeyboardLayout = desktop\n",
-	)
-	(src / "history.txt").write_text("private")
-	(src / "gestures.ini").write_text("private")
-	loginScreen.copySystemConfig(str(src), str(dest), groups=("speech",))
-	assert os.listdir(dest) == ["nvda.ini"]
-	saved = (dest / "nvda.ini").read_text()
-	assert "schemaVersion = 25" in saved
-	assert "synth = openevv" in saved and "voice = 123" in saved
-	assert "remote" not in saved and "private" not in saved and "keyboard" not in saved
-	ini.unlink()
-	ini.symlink_to(src / "history.txt")
-	with pytest.raises(OSError):
-		loginScreen.copySystemConfig(str(src), str(dest))
-	assert (dest / "nvda.ini").read_text() == saved
-
-
-def test_refuseWritableGreeterCodeAndIntermediateSymlinks(tmp_path):
+def test_refuseWritableGreeterCodeAndIntermediateSymlinks(tmp_path: Path) -> None:
 	reader = installReader(tmp_path)
 	reader.chmod(0o775)
 	with pytest.raises(loginScreen.LoginScreenError, match="administrator-owned"):
@@ -260,7 +114,7 @@ def test_refuseWritableGreeterCodeAndIntermediateSymlinks(tmp_path):
 	assert not loginScreen._trustedPath(reader, root=tmp_path, owner=os.getuid() + 1)
 
 
-def test_pkexecUsesSystemLauncherOnly(monkeypatch):
+def test_pkexecUsesSystemLauncherOnly(monkeypatch: pytest.MonkeyPatch) -> None:
 	calls = []
 	monkeypatch.setattr(loginScreen.shutil, "which", lambda name: "/usr/bin/pkexec")
 	monkeypatch.setattr(loginScreen, "_readerCommand", lambda root: "/usr/bin/linda")
@@ -279,20 +133,7 @@ def test_pkexecUsesSystemLauncherOnly(monkeypatch):
 	assert len(calls) == 1
 
 
-def test_refuseUntrustedInterpreterBeforeRegistration(monkeypatch):
+def test_refuseUntrustedInterpreterBeforeRegistration(monkeypatch: pytest.MonkeyPatch) -> None:
 	monkeypatch.setattr(loginScreen, "_trustedPath", lambda path: path != Path(loginScreen.sys.executable))
 	with pytest.raises(loginScreen.LoginScreenError, match="interpreter"):
 		loginScreen._checkInstalledRuntime()
-
-
-@pytest.mark.parametrize("dm", ["gdm", "sddm"])
-def test_greeterServiceRecoveryIsBounded(tmp_path, dm):
-	installReader(tmp_path)
-	loginScreen._configureService(dm, True, str(tmp_path))
-	unit = tmp_path / f"etc/systemd/user/linda-{dm}.service"
-	lines = unit.read_text().splitlines()
-	assert "Restart=on-failure" in lines
-	assert "RestartSec=2" in lines
-	assert "StartLimitBurst=3" in lines
-	assert "StartLimitIntervalSec=180" in lines
-	assert lines.index("StartLimitBurst=3") < lines.index("[Service]") < lines.index("Restart=on-failure")

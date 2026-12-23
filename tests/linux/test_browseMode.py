@@ -5,14 +5,8 @@ The tests share one NVDA, started first as on a desktop where it is the screen r
 which opens each test's page from its address bar; a document the engine cannot render has an NVDA of
 its own.
 
-LINDA_VBUF_LIB=ROOT/engine/target/vbuf/libnvdaVbuf.so \
-LINDA_VBUF_ENGINE=ROOT/engine/target/release/libbre_vbuf.so \
-LINDA_RIG_WM=marco nix develop . -c tests/linux/rig python3 -m pytest -q tests/linux/test_browseMode.py
-
-The two libraries are built with:
-
-	nix develop . -c bash engine/vbuf/build.sh engine/target/vbuf/libnvdaVbuf.so
-	cd engine && nix develop .. -c cargo build --release --offline -p linda-vbufengine
+nix develop . -c meson compile -C build
+LINDA_RIG_WM=marco nix develop . -c bash -c 'meson devenv -C build --workdir "$PWD" tests/linux/rig python3 -m pytest -q tests/linux/test_browseMode.py'
 """
 
 import json
@@ -52,11 +46,17 @@ HOOK_COMMAND = "browseHook.txt"
 #: document event the engine saw. The command file holds one of:
 #: partial: mark the buffer as holding only the first part of its document;
 #: events NAME...: hand the buffer those document events.
+#: watchList/stopWatching: read the object at the caret on each browse mode move, as an add-on does.
+#: toggleWithoutNavigator: switch modes while the object at the review position is unavailable.
 HOOK_PLUGIN = """
 import os
+from unittest.mock import patch
 
 import api
+import globalCommands
 import globalPluginHandler
+import textInfos
+import vision
 
 COMMAND = os.path.join(os.path.dirname(__file__), "browseHook.txt")
 
@@ -72,6 +72,18 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 			buffer.complete = False
 		elif command == "events":
 			buffer.onEngineEvents(tuple(arguments), {})
+		elif command == "watchList":
+			vision.handler.extensionPoints.post_browseModeMove.register(self.onMove)
+		elif command == "stopWatching":
+			vision.handler.extensionPoints.post_browseModeMove.unregister(self.onMove)
+		elif command == "toggleWithoutNavigator":
+			with patch.object(api, "getNavigatorObject", return_value=None):
+				globalCommands.commands.script_toggleVirtualBufferPassThrough(gesture)
+
+	def onMove(self, obj):
+		item = obj.makeTextInfo(textInfos.POSITION_CARET).NVDAObjectAtStart
+		with open(COMMAND + ".item", "w") as f:
+			f.write(item.name)
 
 	__gestures = {"kb:NVDA+control+shift+f9": "browseHook"}
 """
@@ -316,6 +328,20 @@ class TestOneSession:
 		step(desktop, "Escape", "Browse mode")
 		step(desktop, "Down", "main landmark…")
 
+	def test_toggleWithoutNavigatorObject(self, session: Session):
+		# A page update can remove the object at the review cursor between mode switches (#220).
+		desktop = session.desktop
+		openPage(session, "keys.html", "Keys page…")
+		step(desktop, "control+Home", "heading level 1 Keys page")
+		step(desktop, "Tab", "Field edit…", "Focus mode")
+		# Lose the navigator first during object review, then during document review.
+		hook(desktop, "toggleWithoutNavigator", "Browse mode")
+		step(desktop, "Insert+space", "Focus mode")
+		step(desktop, "Insert+space", "Browse mode")
+		hook(desktop, "toggleWithoutNavigator", "Focus mode")
+		step(desktop, "Insert+space", "Browse mode")
+		step(desktop, "shift+h", "Field and link heading level 2")
+
 	def test_busyPageKeepsThePlace(self, session: Session):
 		# A clock, a carousel and a feed change the top of the page thirteen times a second.
 		desktop = session.desktop
@@ -419,6 +445,31 @@ class TestOneSession:
 		time.sleep(SETTLE)
 		step(desktop, "control+Home", "We use cookies. link Cookie policy")
 		step(desktop, "b", "Reject button")
+
+	def test_focusedOptionAtCaretDuringListNavigation(self, session: Session, tmp_path: Path):
+		"""An add-on querying the caret on a focus move must not read the previous option (#213)."""
+		desktop = session.desktop
+		page = tmp_path / "listBox.html"
+		page.write_text(
+			"""<!doctype html><title>Bug tracker</title>
+<h1>Bug report</h1>
+<select size="3" aria-label="Component">
+<option selected>Audio</option><option>Display</option><option>Network</option>
+</select><p>End.</p>""",
+			encoding="utf-8",
+		)
+		openPage(session, page.as_uri(), "heading level 1 Bug report")
+		step(desktop, "control+Home", "heading level 1 Bug report")
+		step(desktop, "Tab", "Component list", "Focus mode")
+		item = desktop.directory / "browseHooks" / "globalPlugins" / (HOOK_COMMAND + ".item")
+		hook(desktop, "watchList")
+		try:
+			for chord, option in (("Down", "Display"), ("Down", "Network"), ("Up", "Display")):
+				step(desktop, chord, option + "…")
+				assert item.read_text() == option
+		finally:
+			hook(desktop, "stopWatching")
+		step(desktop, "Escape", "Browse mode")
 
 	def test_altGestureDoesNotOpenMenuBarOnAltRelease(self, session: Session):
 		desktop = session.desktop

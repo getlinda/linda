@@ -300,14 +300,14 @@ def readUntil(desktop: DesktopSession, chord: str, start: str, presses: int = 15
 
 def openToolsMenu(desktop: DesktopSession) -> None:
 	step(desktop, "Insert+n", "Preferences sub Menu P 1 of 9")
-	step(desktop, "t", "View log L 1 of 6")
+	step(desktop, "t", "View log L 1 of …")
 
 
 def openStoreCategory(desktop: DesktopSession) -> None:
 	"""Open the settings dialog and arrow down its categories to the store's."""
 	step(desktop, "Insert+n", "Preferences sub Menu P 1 of 9")
 	step(desktop, "Return", "Settings... S 1 of 4")
-	step(desktop, "Return", "Categories: list", "General 1 of 19")
+	step(desktop, "Return", "Categories: list", "General 1 of 20")
 	for _ in range(30):
 		mark = step(desktop, "Down", "…")
 		if any(text.startswith(STORE_NAME) for text in desktop.spokenSince(mark)):

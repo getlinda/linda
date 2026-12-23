@@ -2,7 +2,7 @@
 
 	nix develop . -c tests/linux/rig python3 -m pytest tests/linux/test_pipewireSink.py
 
-The dev shell names the library the flake builds. To test a build of engine/crates/pwsink instead,
+The dev shell names the library the flake builds. To test a build of engine/pwsink instead,
 name it and its pwmon with LINDA_PWSINK_LIB and LINDA_PWMON, which the rig passes in.
 BENCH_PWSINK_ROUNDS sets how many stops and starts are timed at each quantum and rate, 30 by
 default.
@@ -418,6 +418,44 @@ EXPECTED_PROPERTIES = {
 	"state.restore-target": False,
 	"node.latency": "512/48000",
 }
+
+
+def test_rememberMixerVolumeAcrossRestarts(pipewire: PipewireFixture, tmp_path: Path):
+	"""WirePlumber can restore a mixer's change on the next launch, only when requested (#193)."""
+
+	def volume() -> float:
+		(node,) = ourNodes(pipewire)
+		assert node["info"]["props"]["state.restore-target"] is False
+		return float(pipewire.tool("wpctl", "get-volume", str(node["id"])).split()[1])
+
+	def adjust() -> float:
+		(node,) = ourNodes(pipewire)
+		pipewire.tool("wpctl", "set-volume", str(node["id"]), "0.5")
+		pipewire._waitFor(lambda: volume() == 0.5, "the mixer volume taking effect")
+		return volume()
+
+	def play(name: str, remember: bool) -> float:
+		with Steps(tmp_path / name, {"volume": adjust if name == "first" else volume}) as steps:
+			done = harness.runChild(
+				tmp_path,
+				f'import config\nconfig.conf["audio"]["rememberPipeWireVolume"] = {remember}\n'
+				+ PRELUDE
+				+ """
+stream = sink.openStream("", SPEECH, lambda: None)
+stream.write(tone(SPEECH, 0.6))
+stream.start()
+time.sleep(0.3)
+result = ask("volume")["value"]
+stream.close()
+""",
+				env={**pipewire.childEnv(), **steps.env()},
+			)
+			assertCleanThroughPipewire(done)
+			return done.value
+
+	assert play("first", True) == 0.5
+	assert play("restored", True) == 0.5
+	assert play("disabled", False) == 1.0
 
 
 def test_streamsCarryLindasPropertiesAndNeverForceTheQuantum(pipewire: PipewireFixture, tmp_path: Path):
@@ -1852,3 +1890,52 @@ def test_aStreamFailsCleanlyWhenMisused(pipewire: PipewireFixture, tmp_path: Pat
 	)
 	assert value["tooMuch"] == "ENOBUFS" and value["queuedAfter"] == 0, value
 	assert set(value["closed"].values()) == {"EBADF"}, value["closed"]
+
+
+def test_nativeClockAndShutdownWithoutDaemon(tmp_path: Path):
+	"""Closing a live handle after shutdown is safe and the library cannot accidentally restart."""
+	done = harness.runChild(
+		tmp_path,
+		"""
+		import ctypes
+		import errno
+		import time
+		from pathlib import Path
+		from linuxPlatform.audioOutput import pipewireSink
+
+		def hasLoop():
+			for path in Path("/proc/self/task").glob("*/comm"):
+				try:
+					if path.read_text().strip() == "pwsink":
+						return True
+				except FileNotFoundError:
+					pass
+			return False
+
+		lib, _ = pipewireSink._load()
+		lib.pwsink_shutdown()
+		assert lib.pwsink_init() == 0
+		err = ctypes.c_int()
+		stream = lib.pwsink_open(1, 1, 8000, 16, None, ctypes.byref(err))
+		assert stream, err.value
+		start = time.monotonic()
+		assert lib.pwsink_write(stream, bytes(3200), 3200) == 1600
+		lib.pwsink_start(stream)
+		while lib.pwsink_played(stream) < 1600:
+			assert time.monotonic() - start < 1
+			time.sleep(0.005)
+		elapsed = time.monotonic() - start
+		assert hasLoop()
+		assert not lib.pwsink_delivered() and not lib.pwsink_connected()
+		lib.pwsink_shutdown()
+		assert not hasLoop()
+		lib.pwsink_close(stream)
+		assert not lib.pwsink_connected() and lib.pwsink_init() == -errno.ESHUTDOWN
+		assert not lib.pwsink_open(1, 1, 8000, 16, None, ctypes.byref(err))
+		assert err.value == -errno.ESHUTDOWN
+		lib.pwsink_shutdown()
+		result = elapsed
+		""",
+	)
+	done.assertClean()
+	assert 0.195 <= done.value < 0.4

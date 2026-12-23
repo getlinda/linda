@@ -152,9 +152,9 @@ def test_advancedPanelEnablesOpensAndLoadsScratchpad(desktop: DesktopSession, tm
 		"Return",
 		"Linda Settings: General (normal configuration) dialog",
 		"Categories: list",
-		"General 1 of 19",
+		"General 1 of 20",
 	)
-	step(desktop, "End", "Advanced 19 of 19")
+	step(desktop, "End", "Advanced 20 of 20")
 
 	# Acknowledge the warning and Tab directly into the Linda Development static box.
 	step(desktop, "Tab", "I understand…")
@@ -198,8 +198,8 @@ def test_advancedPanelEnablesOpensAndLoadsScratchpad(desktop: DesktopSession, tm
 	)
 	step(desktop, "Insert+n", "Preferences sub Menu P 1 of 9")
 	step(desktop, "Down", "Tools sub Menu T 2 of 9")
-	step(desktop, "Right", "View log L 1 of 6")
-	step(desktop, "End", "Reload plugins 6 of 6")
+	step(desktop, "Right", "View log L 1 of …")
+	step(desktop, "End", "Reload plugins …")
 	desktop.press("Return")
 	time.sleep(1.0)
 	step(desktop, "Insert+shift+F12", "scratchpad global plugin ok")

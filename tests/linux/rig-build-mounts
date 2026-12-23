@@ -21,7 +21,10 @@ for name in (
 	"LINDA_VBUF_LIB",
 	"LINDA_VBUF_ENGINE",
 	"LINDA_PWSINK_LIB",
+	"LINDA_MATHCAT_LIB",
+	"LINDA_MATHCAT_DIR",
 	"LINDA_PWMON",
+	"LINDA_BENCH_BIN",
 	"LINDA_ESPEAK_LIB",
 	"LINDA_ESPEAK_DATA_DIR",
 	"LINDA_ICU_LIB_DIR",
@@ -30,6 +33,7 @@ for name in (
 	"LINDA_CLDR_ANNOTATIONS_DIR",
 	"LINDA_LOUIS_LIB_DIR",
 	"LINDA_LOUIS_TABLES_DIR",
+	"LINDA_PRIVATE_MODULES_DIR",
 ):
 	path = Path(os.environ.get(name, ""))
 	if path.is_absolute() and path.exists():

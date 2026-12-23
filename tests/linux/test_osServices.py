@@ -1124,61 +1124,6 @@ def test_desktopEntryExecQuotesAsTheSpecificationSays(tmp_path):
 	]
 
 
-def test_secureGreeterLoadsReadOnlySpeechSettings(tmp_path):
-	snapshot = tmp_path / "systemConfig"
-	snapshot.mkdir()
-	(snapshot / "nvda.ini").write_text("schemaVersion = 25\n[speech]\nsynth = openevv\n", encoding="utf-8")
-	snapshot.chmod(0o555)
-	done = run(
-		tmp_path,
-		"""
-		from linuxPlatform import xdg
-		globalVars.appArgs.secure = True
-		globalVars.appArgs.configPath, _temporary = xdg.greeterConfigDir()
-		config = startConfig()
-		result = config.conf["speech"]["synth"]
-		""",
-		env={"XDG_SESSION_CLASS": "greeter", "LINDA_SYSTEM_CONFIG_DIR": str(snapshot)},
-	)
-	done.assertClean()
-	assert done.value == "openevv"
-	assert os.listdir(snapshot) == ["nvda.ini"]
-
-
-def test_loginCopyDialogPassesSelectionAndAnnouncesProgress(tmp_path):
-	done = run(
-		tmp_path,
-		"""
-		config = startCore()
-		import wx
-		import gui
-		from gui import settingsDialogs
-		import ui
-
-		app = wx.App()
-		parent = wx.Frame(None)
-		result = []
-		config.setSystemConfigToCurrentConfig = lambda groups: result.append(list(groups))
-		ui.message = lambda message: result.append(message)
-		gui.messageBox = lambda message, *a, **kw: result.append(message)
-		def choose():
-			dialog = next(w for w in wx.GetTopLevelWindows() if isinstance(w, wx.Dialog))
-			boxes = [child for child in dialog.GetChildren() if isinstance(child, wx.CheckBox)]
-			for index, box in enumerate(boxes):
-				box.SetValue(index == 0)
-			dialog.EndModal(wx.ID_OK)
-		wx.CallAfter(choose)
-		settingsDialogs.GeneralSettingsPanel.onCopySettings(parent, None)
-		parent.Destroy()
-		""",
-		env=xdgEnv(tmp_path),
-	)
-	done.assertClean()
-	assert done.value[0].startswith("Copying settings")
-	assert done.value[1] == ["speech"]
-	assert done.value[2].startswith("Settings copied successfully")
-
-
 def test_onlyNewLightdmRegistrationRequestsRestart(tmp_path):
 	done = run(
 		tmp_path,
@@ -1190,7 +1135,7 @@ def test_onlyNewLightdmRegistrationRequestsRestart(tmp_path):
 		loginScreen.setEnabled = changes.append
 		loginScreen.detectDisplayManagers = lambda: ["lightdm"]
 		result = [config.setStartOnLogonScreen(value) for value in (True, True, False)]
-		loginScreen.detectDisplayManagers = lambda: ["gdm"]
+		loginScreen.detectDisplayManagers = lambda: []
 		result.extend([config.setStartOnLogonScreen(True), changes])
 		""",
 		env=xdgEnv(tmp_path),
@@ -1210,6 +1155,7 @@ def test_cancellingSignInAuthorizationStillSavesOtherPreferences(tmp_path):
 		import languageHandler
 
 		panel = Mock()
+		panel.startAtGdmCheckBox = None
 		panel.startAfterLogonCheckBox.IsEnabled.return_value = False
 		panel.startOnLogonScreenCheckBox.GetValue.return_value = True
 		panel.playStartAndExitSoundsCheckBox.IsChecked.return_value = False

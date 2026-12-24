@@ -1340,6 +1340,21 @@ static void handle_vbuf_req(HWND sender_sink, HWND target_hwnd, const linda_vbuf
 	}
 }
 
+/* Windows fires events when the current item of a list or tree view changes, expands or collapses; Wine's
+ * controls only notify their parent, so they are fired for them. The bridge asks the control for the item. */
+static void handle_item_notify(const NMHDR *nm) {
+	bool moved = nm->code == TVN_SELCHANGEDW || nm->code == TVN_SELCHANGEDA;
+	if (nm->code == LVN_ITEMCHANGED) {
+		const NMLISTVIEW *lv = (const NMLISTVIEW *)nm;
+		moved = (lv->uChanged & LVIF_STATE) && (lv->uNewState & ~lv->uOldState & LVIS_FOCUSED);
+	}
+	bool expanded = nm->code == TVN_ITEMEXPANDEDW || nm->code == TVN_ITEMEXPANDEDA;
+	if ((moved || expanded) && nm->hwndFrom && GetFocus() == nm->hwndFrom) {
+		DWORD event = moved ? EVENT_OBJECT_FOCUS : EVENT_OBJECT_STATECHANGE;
+		NotifyWinEvent(event, nm->hwndFrom, OBJID_CLIENT, CHILDID_SELF);
+	}
+}
+
 static bool is_get_uia_message(UINT message) {
 	if (message < 0xC000) {
 		return false;
@@ -1410,6 +1425,8 @@ extern "C" LRESULT CALLBACK LindaHookProc(int code, WPARAM wParam, LPARAM lParam
 				t->has_result = prev_has;
 				t->result = prev_res;
 			}
+		} else if (cwp->message == WM_NOTIFY && cwp->lParam != 0) {
+			handle_item_notify((const NMHDR *)cwp->lParam);
 		} else if (cwp->message == WM_MENUSELECT) {
 			handle_menu_select(cwp->hwnd, cwp->wParam, cwp->lParam);
 		} else if (cwp->message == WM_ENTERMENULOOP || cwp->message == WM_EXITMENULOOP ||

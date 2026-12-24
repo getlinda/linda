@@ -772,6 +772,11 @@ static void CALLBACK win_event_proc(
 		browse_bridge_on_win_event(event, hwnd, id_object, id_child);
 		bridge_snapshot_t snap;
 		if (bridge_resolve_hwnd_snapshot(hwnd, id_object, id_child, &snap)) {
+			/* The hook reports an expanded or collapsed tree view item on the tree view */
+			if (event == EVENT_OBJECT_STATECHANGE && id_object == OBJID_CLIENT && id_child == CHILDID_SELF &&
+				strcmp(snap.window_class_name, "SysTreeView32") == 0) {
+				win32_get_focused_in_hwnd(hwnd, &snap);
+			}
 			if (event == EVENT_OBJECT_LIVEREGIONCHANGED) {
 				if (!snap.live_politeness[0]) {
 					snprintf(snap.live_politeness, sizeof(snap.live_politeness), "%s", "polite");

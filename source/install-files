@@ -369,6 +369,7 @@ linuxPlatform/keys/gamescopeLayout.py
 linuxPlatform/keys/kernel.py
 linuxPlatform/keys/keyMap.py
 linuxPlatform/keys/keydClient.py
+linuxPlatform/keys/niriLayout.py
 linuxPlatform/keys/route.py
 linuxPlatform/keys/shadowGroup.py
 linuxPlatform/keys/swayLayout.py
@@ -383,6 +384,7 @@ linuxPlatform/menuWindow.py
 linuxPlatform/messageSounds.py
 linuxPlatform/modalDialogs.py
 linuxPlatform/nvdaAddonStore.py
+linuxPlatform/niri.py
 linuxPlatform/ownGui.py
 linuxPlatform/pointer.py
 linuxPlatform/posixLocale.py

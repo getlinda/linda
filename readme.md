@@ -103,7 +103,7 @@ The maintainer uses Linda daily on MATE with X11. Linda changes frequently. If y
 
 ### Wayland sessions
 
-The [Wayland guide](docs/wayland.md#desktop-testing-and-known-limitations) covers GNOME, Plasma and sway, including tested versions, lock screens, layouts and known focus issues. Mouse tracking, mouse commands, Screen Curtain and Visual Highlight are unavailable on Wayland. **The screen remains visible even if you previously enabled Screen Curtain.**
+The [Wayland guide](docs/wayland.md#desktop-testing-and-known-limitations) covers GNOME, Plasma and sway, including tested versions, lock screens, layouts and known focus issues. Mouse tracking, mouse review and window-relative audio coordinates are available on Wayland compositors that provide the accessibility pointer locator. Mouse routing and clicking require a compatible RemoteDesktop portal. Cross-window routing currently has optional KWin support. See the user guide for authorization and limitations. Screen Curtain and Visual Highlight remain unavailable on Wayland. **The screen remains visible even if you previously enabled Screen Curtain.**
 
 ### If an application is silent
 

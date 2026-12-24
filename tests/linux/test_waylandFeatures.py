@@ -16,11 +16,11 @@ from pathlib import Path
 import harness
 import pytest
 from desktopSession import DesktopSession, assertExitedCleanly, step
-from ownGuiSession import AT_START, readWindow, startAtFixture, walk
+from ownGuiSession import AT_START, readWindow, startAtFixture
 
 WAYLAND = "Not available in this Wayland session."
 LINUX_UNSUPPORTED: list[str] = []
-WAYLAND_UNSUPPORTED = sorted(["MOUSE_TRACKING", "POINTER", "SCREEN_CURTAIN", "VISUAL_HIGHLIGHT"])
+WAYLAND_UNSUPPORTED = sorted(["MOUSE_SCREEN_COORDINATES", "POINTER", "SCREEN_CURTAIN", "VISUAL_HIGHLIGHT"])
 #: A display number no rig server takes: the X rig's is 99, the curtain's tests take 71 to 73, and the
 #: compositors' Xwayland 10 and 11.
 FAKE_DISPLAY = ":47"
@@ -258,21 +258,53 @@ CATEGORIES = [
 
 @pytest.mark.rigSession("x11")
 def test_theCurtainAndTheHighlightAreLeftOutOfTheSettings(desktop: DesktopSession):
+	import time
+
 	# The session says Wayland, while its keys and windows stay on the rig's X display.
 	nvda = startAtFixture(desktop, env={"LINDA_SESSION_TYPE": "x11", "XDG_SESSION_TYPE": "wayland"})
 	step(desktop, "Insert+n", "Preferences sub Menu P 1 of 9")
 	step(desktop, "Return", "Settings... S 1 of 4")
-	step(
+	mark = step(
 		desktop,
 		"Return",
 		"Linda Settings: General (normal configuration) dialog",
 		"Categories: list",
-		CATEGORIES[0],
+		"General 1 of …",
 	)
-	walk(desktop, "Down", CATEGORIES, wraps=False)
-	step(desktop, "Home", CATEGORIES[0])
-	for category in CATEGORIES[1:6]:
-		step(desktop, "Down", category)
+
+	first = next(text for text in desktop.spokenSince(mark) if text.startswith("General 1 of "))
+	count = int(first.rsplit(" ", 1)[1])
+	categories = ["General"]
+
+	for index in range(2, count + 1):
+		mark = desktop.mark()
+		desktop.press("Down")
+		suffix = f" {index} of {count}"
+		deadline = time.monotonic() + 5
+
+		while time.monotonic() < deadline:
+			matches = [text for text in desktop.spokenSince(mark) if text.endswith(suffix)]
+			if matches:
+				categories.append(matches[0].removesuffix(suffix))
+				break
+			time.sleep(0.05)
+		else:
+			pytest.fail(f"Missing category {index}: {desktop.spokenSince(mark)}")
+
+	print("Observed settings categories:", categories)
+
+	expected = [entry.rsplit(" ", 3)[0] for entry in CATEGORIES]
+	# These panels are conditional on the session and available features.
+	optional = {"Math", "Add-on Store", "Tesseract OCR", "Advanced"}
+	assert categories == [name for name in expected if name not in optional or name in categories], categories
+
+	assert "Mouse" in categories
+	assert "Vision" not in categories
+
+	step(desktop, "Home", f"General 1 of {count}")
+	for index in range(1, categories.index("Privacy and Security") + 1):
+		step(desktop, "Down", f"{categories[index]} {index + 1} of {count}")
+
 	privacy = readWindow(desktop, "separator")
 	assert "General grouping" in privacy, privacy
 	assert not [text for text in privacy if "Curtain" in text], privacy

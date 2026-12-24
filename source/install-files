@@ -385,6 +385,8 @@ linuxPlatform/modalDialogs.py
 linuxPlatform/nvdaAddonStore.py
 linuxPlatform/ownGui.py
 linuxPlatform/pointer.py
+linuxPlatform/pointerActions.py
+linuxPlatform/waylandPointer.py
 linuxPlatform/posixLocale.py
 linuxPlatform/power.py
 linuxPlatform/processes.py
@@ -396,7 +398,9 @@ linuxPlatform/resourceMonitor/gui.py
 linuxPlatform/resourceMonitor/network.py
 linuxPlatform/resourceMonitor/system.py
 linuxPlatform/say.py
+linuxPlatform/kwinPointerGeometry.py
 linuxPlatform/kwinScreenshot.py
+linuxPlatform/portalRemoteDesktop.py
 linuxPlatform/portalScreenCast.py
 linuxPlatform/screenBitmap.py
 linuxPlatform/session.py

@@ -98,6 +98,10 @@ result = {{
 	}},
 }}
 if result["kind"] != "x11":
+	from linuxPlatform import waylandPointer
+
+	waylandPointer.objectAtPointer = lambda: None
+	waylandPointer.isAvailable = lambda: False
 	spoken = []
 	ui.message = spoken.append
 	for name in names:
@@ -120,8 +124,17 @@ def test_aWaylandSessionKeepsThePointersKeysAndSaysWhy(tmp_path: Path):
 	assert inX.value["bound"]["kb:numpadmultiply+nvda"] == "script_moveNavigatorObjectToMouse"
 	assert inX.value["bound"]["kb:control+escape+nvda"] == "script_toggleScreenCurtain"
 	# A Wayland session replaces each, keeps every key an X session has for them, and lists none.
-	assert done.value["replaced"] == sorted([*POINTER_COMMANDS, *CURTAIN_COMMANDS])
-	assert done.value["described"] == []
+	runtimeCommands = {
+		"leftMouseClick",
+		"rightMouseClick",
+		"moveMouseToNavigatorObject",
+		"moveNavigatorObjectToMouse",
+		"toggleMouseAudioCoordinates",
+		"toggleMouseTextResolution",
+		"toggleMouseTracking",
+	}
+	assert done.value["replaced"] == sorted(set(POINTER_COMMANDS + CURTAIN_COMMANDS) - runtimeCommands)
+	assert done.value["described"] == sorted(runtimeCommands)
 	assert done.value["bound"] == inX.value["bound"]
 	# The navigator to the mouse included, which before said its own name and then the stale object.
 	assert done.value["spoken"] == [WAYLAND] * len(POINTER_COMMANDS + CURTAIN_COMMANDS)
@@ -332,8 +345,6 @@ def sayWhatTheSessionLacks(
 		keyboard.waitFor(lambda: keyboard.capturing, 10)
 		time.sleep(REPEAT_GAP)
 		for chord in (
-			(KP_DIVIDE,),
-			("Insert", KP_MULTIPLY),
 			("Insert", "Control_L", "Escape"),
 			("shift", KP_DIVIDE),
 		):
@@ -380,3 +391,129 @@ def test_lindaUnderTheCompositor(desktop: DesktopSession, socketDir: Path, tmp_p
 	finally:
 		sink.close()
 	assertCurtainSaidOnceAndNothingWrong(desktop, nvda)
+
+
+@pytest.mark.rigSession("x11")
+def test_waylandNavigatorToMouse(tmp_path: Path):
+	done = harness.runChild(
+		tmp_path,
+		"""
+import languageHandler
+
+languageHandler.setLanguage("en")
+import NVDAHelper
+import api
+import globalCommands
+import speech
+import ui
+from unittest.mock import patch
+from linuxPlatform import waylandPointer
+
+target = object()
+
+with (
+	patch.object(waylandPointer, "objectAtPointer", return_value=(target, 10, 20)) as locate,
+	patch.object(api, "setMouseObject", return_value=True) as mouse,
+	patch.object(api, "setNavigatorObject", return_value=True) as navigator,
+	patch.object(speech, "speakObject") as speak,
+	patch.object(ui, "message") as message,
+):
+	globalCommands.commands.script_moveNavigatorObjectToMouse(None)
+	mouse.assert_called_once_with(target)
+	navigator.assert_called_once_with(target)
+	speak.assert_called_once_with(target)
+	message.assert_called_once_with("Move navigator object to mouse")
+
+	locate.return_value = None
+	mouse.reset_mock()
+	navigator.reset_mock()
+	speak.reset_mock()
+	message.reset_mock()
+
+	globalCommands.commands.script_moveNavigatorObjectToMouse(None)
+	mouse.assert_not_called()
+	navigator.assert_not_called()
+	speak.assert_not_called()
+	message.assert_called_once_with("Not available in this Wayland session.")
+""",
+		env=SESSIONS["wayland"],
+	)
+	done.assertClean()
+
+
+@pytest.mark.rigSession("x11")
+def test_waylandMouseTrackingDispatch(tmp_path: Path):
+	done = harness.runChild(
+		tmp_path,
+		"""
+import languageHandler
+
+languageHandler.setLanguage("en")
+import NVDAHelper
+import api
+import config
+import eventHandler
+import globalCommands
+import mouseHandler
+import ui
+from unittest.mock import Mock, patch
+from linuxPlatform import keys, sessionLock, waylandPointer
+
+sample = waylandPointer.PointerSample(1234, 10, 20)
+target = Mock(sleepMode=False)
+worker = Mock()
+worker.takeLatest.return_value = sample
+config.conf["mouse"]["enableMouseTracking"] = True
+config.conf["mouse"]["audioCoordinatesOnMouseMove"] = True
+config.conf["mouse"]["audioCoordinates_detectBrightness"] = True
+
+with (
+	patch.object(keys, "isEnabled", return_value=True),
+	patch.object(waylandPointer, "Watcher", return_value=worker),
+	patch.object(sessionLock, "isLocked", return_value=False) as locked,
+	patch.object(waylandPointer, "objectAtSample", return_value=(target, 10, 20)) as locate,
+	patch.object(waylandPointer, "audioPosition", return_value=(10, 20, 100, 200)),
+	patch.object(mouseHandler, "playAudioCoordinates") as play,
+	patch.object(api, "getMouseObject", return_value=object()),
+	patch.object(api, "setMouseObject", return_value=True) as mouse,
+	patch.object(eventHandler, "executeEvent") as dispatch,
+):
+	mouseHandler.pumpAll()
+
+	worker.start.assert_called_once()
+	locate.assert_called_once_with(sample)
+	mouse.assert_called_once_with(target)
+	dispatch.assert_called_once_with("mouseMove", target, x=10, y=20)
+	play.assert_called_once()
+	assert play.call_args.args[:4] == (10, 20, 100, 200)
+	assert play.call_args.kwargs == {"detectBrightness": False}
+
+	locked.return_value = True
+	dispatch.reset_mock()
+	locate.reset_mock()
+
+	mouseHandler.pumpAll()
+	locate.assert_not_called()
+	dispatch.assert_not_called()
+
+	config.conf["mouse"]["enableMouseTracking"] = False
+	mouseHandler.pumpAll()
+	worker.stop.assert_called_once()
+	assert mouseHandler._waylandWatcher is None
+
+with (
+	patch.object(waylandPointer, "isAvailable", return_value=True),
+	patch.object(ui, "message") as message,
+):
+	globalCommands.commands.script_toggleMouseTracking(None)
+	assert config.conf["mouse"]["enableMouseTracking"]
+	message.assert_called_once_with("Mouse tracking on")
+
+	message.reset_mock()
+	globalCommands.commands.script_toggleMouseTracking(None)
+	assert not config.conf["mouse"]["enableMouseTracking"]
+	message.assert_called_once_with("Mouse tracking off")
+""",
+		env=SESSIONS["wayland"],
+	)
+	done.assertClean()

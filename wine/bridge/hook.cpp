@@ -1340,10 +1340,63 @@ static void handle_vbuf_req(HWND sender_sink, HWND target_hwnd, const linda_vbuf
 	}
 }
 
+static const wchar_t FILE_DIALOG_PROC[] = L"LindaFileDialogProc";
+static LRESULT CALLBACK file_dialog_proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+	WNDPROC original = (WNDPROC)GetPropW(hwnd, FILE_DIALOG_PROC);
+	if (!original) {
+		return DefWindowProcW(hwnd, message, wParam, lParam);
+	}
+	if (message == WM_NCDESTROY) {
+		RemovePropW(hwnd, FILE_DIALOG_PROC);
+		SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)original);
+	}
+	const NMTREEVIEWW *tv = message == WM_NOTIFY ? (const NMTREEVIEWW *)lParam : NULL;
+	HWND tree = tv && tv->hdr.code == TVN_SELCHANGEDW ? tv->hdr.hwndFrom : NULL;
+	LRESULT result = 0;
+	/* A tree view selects its first item when it gets the focus with none selected. The dialog would open that
+	 * folder, so Tab past the tree would leave the folder the user is in. */
+	if (!tree || tv->action != TVC_UNKNOWN || tv->itemOld.hItem || GetFocus() != tree) {
+		result = CallWindowProcW(original, hwnd, message, wParam, lParam);
+	}
+	/* Only now: the dialog does not answer the bridge while it opens the folder. */
+	if (tree && GetFocus() == tree) {
+		NotifyWinEvent(EVENT_OBJECT_FOCUS, tree, OBJID_CLIENT, CHILDID_SELF);
+	}
+	/* The toolbar moves between its buttons with the arrow keys and presses them with Space or Enter, but a
+	 * dialog keeps the arrows and Enter unless the control asks for them. */
+	if (message == WM_GETDLGCODE && GetDlgCtrlID(hwnd) == FILE_DIALOG_TOOLBAR_ID) {
+		result |= DLGC_WANTARROWS | (lParam && wParam == VK_RETURN ? DLGC_WANTMESSAGE : 0);
+	}
+	return result;
+}
+
+static bool subclass_file_dialog_window(HWND hwnd) {
+	if (!hwnd || !SetPropW(hwnd, FILE_DIALOG_PROC, (HANDLE)GetWindowLongPtrW(hwnd, GWLP_WNDPROC))) {
+		return false;
+	}
+	SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)file_dialog_proc);
+	return true;
+}
+
+/* A dialog asks the control with the focus for its keys before it looks for the next tab stop */
+static void prepare_file_dialog(HWND focus) {
+	HWND dialog = GetAncestor(focus, GA_ROOT);
+	HWND toolbar = GetDlgItem(dialog, FILE_DIALOG_TOOLBAR_ID);
+	if (!toolbar || GetPropW(toolbar, FILE_DIALOG_PROC) || !bridge_is_file_dialog_toolbar(toolbar) ||
+		!subclass_file_dialog_window(toolbar)) {
+		return;
+	}
+	SetWindowLongPtrW(toolbar, GWL_STYLE, GetWindowLongPtrW(toolbar, GWL_STYLE) | WS_TABSTOP);
+	HWND browser = FindWindowExW(dialog, NULL, L"ExplorerBrowserControl", NULL);
+	subclass_file_dialog_window(FindWindowExW(browser, NULL, L"NamespaceTreeControl", NULL));
+}
+
 /* Windows fires events when the current item of a list or tree view changes, expands or collapses; Wine's
  * controls only notify their parent, so they are fired for them. The bridge asks the control for the item. */
 static void handle_item_notify(const NMHDR *nm) {
-	bool moved = nm->code == TVN_SELCHANGEDW || nm->code == TVN_SELCHANGEDA;
+	bool selected = nm->code == TVN_SELCHANGEDW || nm->code == TVN_SELCHANGEDA;
+	bool moved = (selected && !GetPropW(GetParent(nm->hwndFrom), FILE_DIALOG_PROC)) ||
+		(nm->code == TBN_HOTITEMCHANGE && bridge_is_file_dialog_toolbar(nm->hwndFrom));
 	if (nm->code == LVN_ITEMCHANGED) {
 		const NMLISTVIEW *lv = (const NMLISTVIEW *)nm;
 		moved = (lv->uChanged & LVIF_STATE) && (lv->uNewState & ~lv->uOldState & LVIS_FOCUSED);
@@ -1427,6 +1480,8 @@ extern "C" LRESULT CALLBACK LindaHookProc(int code, WPARAM wParam, LPARAM lParam
 			}
 		} else if (cwp->message == WM_NOTIFY && cwp->lParam != 0) {
 			handle_item_notify((const NMHDR *)cwp->lParam);
+		} else if (cwp->message == WM_GETDLGCODE) {
+			prepare_file_dialog(cwp->hwnd);
 		} else if (cwp->message == WM_MENUSELECT) {
 			handle_menu_select(cwp->hwnd, cwp->wParam, cwp->lParam);
 		} else if (cwp->message == WM_ENTERMENULOOP || cwp->message == WM_EXITMENULOOP ||

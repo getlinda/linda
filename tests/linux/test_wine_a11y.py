@@ -2125,6 +2125,30 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, LPWSTR cmd, int show) {
 """
 
 
+FOLDER_PICKER_C = r"""
+#define COBJMACROS
+#include <initguid.h>
+#include <windows.h>
+#include <shobjidl.h>
+
+int wmain(int argc, wchar_t **argv) {
+	IFileOpenDialog *dialog;
+	IShellItem *folder;
+	(void)argc;
+	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+	if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
+			(void **)&dialog)) ||
+		FAILED(SHCreateItemFromParsingName(argv[1], NULL, &IID_IShellItem, (void **)&folder))) {
+		return 1;
+	}
+	IFileOpenDialog_SetOptions(dialog, FOS_PICKFOLDERS);
+	IFileOpenDialog_SetTitle(dialog, L"Select Folder");
+	IFileOpenDialog_SetFolder(dialog, folder);
+	return FAILED(IFileOpenDialog_Show(dialog, NULL));
+}
+"""
+
+
 def _compileFixture(
 	src: str,
 	outExe: Path,
@@ -2420,6 +2444,63 @@ def test_geckoInstallerPresentsDialogTextAndButtons(wineRig: _WineTestHarness) -
 	wineRig.desktop.press("Tab")
 	wineRig.desktop.expect("Cancel button", since=mark)
 	wineRig.desktop.press("Escape")
+	wineRig.finishClean()
+
+
+@pytest.mark.parametrize("arch", ["x64", "x86"])
+def test_folderPicker(wineRig: _WineTestHarness, tmp_path: Path, arch: str) -> None:
+	"""Every tab stop of Wine's folder picker speaks, and so do the items of its list, tree and toolbar."""
+	folder = tmp_path / "library" / "music"
+	for name in ("Alpha", "Beta"):
+		(folder / name).mkdir(parents=True)
+	exe = _compileFixture(FOLDER_PICKER_C, tmp_path / "folder_picker.exe", arch)
+	wineRig.startBridge()
+	wineRig.spawnWine(exe, "Z:" + str(folder).replace("/", "\\"))
+	desktop = wineRig.desktop
+
+	def heard(text: str, mark: int) -> None:
+		deadline = time.monotonic() + 5.0
+		while not any(text in line for line in desktop.spokenSince(mark)):
+			assert time.monotonic() < deadline, (text, desktop.spokenSince(mark))
+			time.sleep(0.1)
+
+	def pressAndExpect(key: str, role: str, name: str, spoken: str) -> None:
+		mark = desktop.mark()
+		desktop.press(key)
+		wineRig.waitUntilFocus(lambda f: f["role"] == role and (f["name"] or "").startswith(name))
+		heard(spoken, mark)
+
+	# It opens on an empty pane that says nothing
+	wineRig.waitUntilFocus(
+		lambda f: f["isWine"] and f["role"] == "EDITABLETEXT" and f["name"] == "File name:"
+	)
+	pressAndExpect("shift+Tab", "BUTTON", "Back", "Back")
+	pressAndExpect("Tab", "EDITABLETEXT", "File name:", "File name")
+	pressAndExpect("Tab", "BUTTON", "Open", "Open")
+	pressAndExpect("Tab", "BUTTON", "Cancel", "Cancel")
+	pressAndExpect("Tab", "TABLE", "", "table")
+	pressAndExpect("Down", "TABLEROW", "Alpha", "Alpha")
+	pressAndExpect("Down", "TABLEROW", "Beta", "Beta")
+	# The folder tree is not a tab stop of its own, and neither is the toolbar, whose icons have no name
+	pressAndExpect("Tab", "TREEVIEWITEM", "Favorites", "Favorites")
+	pressAndExpect("Tab", "BUTTON", "Back", "Back")
+	pressAndExpect("Right", "BUTTON", "Forward", "Forward")
+	pressAndExpect("Right", "BUTTON", "Up", "Up")
+	desktop.press("Return")
+	pressAndExpect("Tab", "EDITABLETEXT", "File name:", "File name")
+	pressAndExpect("Tab", "BUTTON", "Open", "Open")
+	pressAndExpect("Tab", "BUTTON", "Cancel", "Cancel")
+	pressAndExpect("Tab", "TABLE", "", "table")
+	pressAndExpect("Down", "TABLEROW", "music", "music")
+	pressAndExpect("Tab", "TREEVIEWITEM", "Favorites", "Favorites")
+	pressAndExpect("Down", "TREEVIEWITEM", "Desktop", "Desktop")
+	mark = desktop.mark()
+	desktop.press("Left")
+	heard("collapsed", mark)
+	# Back past the pane beside the tree, which would return the focus to it
+	desktop.press("shift+Tab")
+	wineRig.waitUntilFocus(lambda f: f["windowClassName"] == "SysListView32")
+	desktop.press("Escape")
 	wineRig.finishClean()
 
 

@@ -2130,10 +2130,13 @@ FOLDER_PICKER_C = r"""
 #include <initguid.h>
 #include <windows.h>
 #include <shobjidl.h>
+#include <stdio.h>
 
 int wmain(int argc, wchar_t **argv) {
 	IFileOpenDialog *dialog;
 	IShellItem *folder;
+	IShellItem *chosen;
+	wchar_t *path;
 	(void)argc;
 	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 	if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
@@ -2144,7 +2147,12 @@ int wmain(int argc, wchar_t **argv) {
 	IFileOpenDialog_SetOptions(dialog, FOS_PICKFOLDERS);
 	IFileOpenDialog_SetTitle(dialog, L"Select Folder");
 	IFileOpenDialog_SetFolder(dialog, folder);
-	return FAILED(IFileOpenDialog_Show(dialog, NULL));
+	if (FAILED(IFileOpenDialog_Show(dialog, NULL)) || FAILED(IFileOpenDialog_GetResult(dialog, &chosen)) ||
+		FAILED(IShellItem_GetDisplayName(chosen, SIGDN_FILESYSPATH, &path))) {
+		return 1;
+	}
+	printf("%ls\n", path);
+	return 0;
 }
 """
 
@@ -2501,6 +2509,40 @@ def test_folderPicker(wineRig: _WineTestHarness, tmp_path: Path, arch: str) -> N
 	desktop.press("shift+Tab")
 	wineRig.waitUntilFocus(lambda f: f["windowClassName"] == "SysListView32")
 	desktop.press("Escape")
+	wineRig.finishClean()
+
+
+@pytest.mark.parametrize(
+	("keys", "chosen"),
+	[
+		((), "music"),
+		# Alpha is selected and in the name, but the dialog has moved to another folder since
+		(("Tab", "Tab", "Tab", "Down", "Tab", "Tab", "Left", "Return"), "."),
+	],
+)
+def test_folderPickerChoosesTheFolderItShows(
+	wineRig: _WineTestHarness,
+	tmp_path: Path,
+	keys: tuple[str, ...],
+	chosen: str,
+) -> None:
+	library = tmp_path / "library"
+	(library / "music" / "Alpha").mkdir(parents=True)
+	exe = _compileFixture(FOLDER_PICKER_C, tmp_path / "folder_picker.exe", "x64")
+	wineRig.startBridge()
+	picker = wineRig.spawnWine(exe, "Z:" + str(library / "music").replace("/", "\\"))
+	wineRig.waitUntilFocus(
+		lambda f: f["isWine"] and f["role"] == "EDITABLETEXT" and f["name"] == "File name:"
+	)
+	for key in keys:
+		wineRig.desktop.press(key)
+		time.sleep(1.0)
+	wineRig.desktop.press("alt+o")
+	picker.wait(20)
+	# Not communicate(): the programs Wine starts in the background keep the pipe open
+	assert picker.stdout is not None
+	path = picker.stdout.readline().rstrip()
+	assert path == "Z:" + str((library / chosen).resolve()).replace("/", "\\")
 	wineRig.finishClean()
 
 

@@ -3,6 +3,7 @@
 
 #include <tlhelp32.h>
 #include <uiautomation.h>
+#include <shlobj.h>
 
 #include <stddef.h>
 #include <stdio.h>
@@ -1340,6 +1341,49 @@ static void handle_vbuf_req(HWND sender_sink, HWND target_hwnd, const linda_vbuf
 	}
 }
 
+/* The folder the dialog shows, or false if it is none on a disk, such as My Computer */
+static bool get_file_dialog_folder(HWND dialog, wchar_t *path) {
+	typedef BOOL(WINAPI * pfn_SHGetPathFromIDListW)(PCIDLIST_ABSOLUTE, LPWSTR);
+	/* Not linked: every program with the hook would load it. One that shows this dialog has it. */
+	HMODULE shell32 = GetModuleHandleW(L"shell32.dll");
+	pfn_SHGetPathFromIDListW get_path =
+		shell32 ? (pfn_SHGetPathFromIDListW)(void *)GetProcAddress(shell32, "SHGetPathFromIDListW") : NULL;
+	HWND browser_hwnd = FindWindowExW(dialog, NULL, L"ExplorerBrowserControl", NULL);
+	const UINT get_shell_browser = WM_USER + 7;
+	IShellBrowser *browser = browser_hwnd ? (IShellBrowser *)SendMessageW(browser_hwnd, get_shell_browser, 0, 0) : NULL;
+	IShellView *view = NULL;
+	IFolderView *folder_view = NULL;
+	IPersistFolder2 *folder = NULL;
+	PIDLIST_ABSOLUTE pidl = NULL;
+	bool ok = get_path && browser && SUCCEEDED(browser->QueryActiveShellView(&view)) &&
+		SUCCEEDED(view->QueryInterface(IID_IFolderView, (void **)&folder_view)) &&
+		SUCCEEDED(folder_view->GetFolder(IID_IPersistFolder2, (void **)&folder)) &&
+		folder->GetCurFolder(&pidl) == S_OK && get_path(pidl, path) && path[0];
+	CoTaskMemFree(pidl);
+	if (folder) {
+		folder->Release();
+	}
+	if (folder_view) {
+		folder_view->Release();
+	}
+	if (view) {
+		view->Release();
+	}
+	return ok;
+}
+
+/* The dialog puts the full path of a folder selected in the list in the name, and leaves it there when it
+ * moves to another folder. Open would still choose the old one. */
+static void clear_old_file_dialog_folder(HWND dialog) {
+	wchar_t name[MAX_PATH + 2];
+	if (GetDlgItemTextW(dialog, FILE_DIALOG_NAME_ID, name, ARRAYSIZE(name)) >= 3) {
+		const wchar_t *path = name[0] == L'"' ? name + 1 : name;
+		if (path[1] == L':' || (path[0] == L'\\' && path[1] == L'\\')) {
+			SetDlgItemTextW(dialog, FILE_DIALOG_NAME_ID, L"");
+		}
+	}
+}
+
 static const wchar_t FILE_DIALOG_PROC[] = L"LindaFileDialogProc";
 static LRESULT CALLBACK file_dialog_proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
 	WNDPROC original = (WNDPROC)GetPropW(hwnd, FILE_DIALOG_PROC);
@@ -1352,11 +1396,25 @@ static LRESULT CALLBACK file_dialog_proc(HWND hwnd, UINT message, WPARAM wParam,
 	}
 	const NMTREEVIEWW *tv = message == WM_NOTIFY ? (const NMTREEVIEWW *)lParam : NULL;
 	HWND tree = tv && tv->hdr.code == TVN_SELCHANGEDW ? tv->hdr.hwndFrom : NULL;
+	UINT command = message == WM_COMMAND && GetDlgItem(hwnd, FILE_DIALOG_NAME_ID) ? LOWORD(wParam) : 0;
+	/* Open does nothing, without a word, while the name is empty, as it is after going to a folder in the tree.
+	 * On Windows it then chooses the folder that is open. */
+	wchar_t folder[MAX_PATH];
+	bool name_filled = command == IDOK && GetWindowTextLengthW(GetDlgItem(hwnd, FILE_DIALOG_NAME_ID)) == 0 &&
+		get_file_dialog_folder(hwnd, folder) && SetDlgItemTextW(hwnd, FILE_DIALOG_NAME_ID, folder);
 	LRESULT result = 0;
 	/* A tree view selects its first item when it gets the focus with none selected. The dialog would open that
 	 * folder, so Tab past the tree would leave the folder the user is in. */
 	if (!tree || tv->action != TVC_UNKNOWN || tv->itemOld.hItem || GetFocus() != tree) {
 		result = CallWindowProcW(original, hwnd, message, wParam, lParam);
+		if (tree && GetFocus() == tree) {
+			clear_old_file_dialog_folder(GetAncestor(hwnd, GA_ROOT));
+		}
+	}
+	if (name_filled) {
+		SetDlgItemTextW(hwnd, FILE_DIALOG_NAME_ID, L"");
+	} else if (command >= FILE_DIALOG_BACK_COMMAND && command < FILE_DIALOG_BACK_COMMAND + FILE_DIALOG_BUTTON_COUNT) {
+		clear_old_file_dialog_folder(hwnd);
 	}
 	/* Only now: the dialog does not answer the bridge while it opens the folder. */
 	if (tree && GetFocus() == tree) {
@@ -1378,7 +1436,8 @@ static bool subclass_file_dialog_window(HWND hwnd) {
 	return true;
 }
 
-/* A dialog asks the control with the focus for its keys before it looks for the next tab stop */
+/* Called when a dialog asks the control with the focus for its keys, before it looks for the next tab stop,
+ * and when its default button is pressed */
 static void prepare_file_dialog(HWND focus) {
 	HWND dialog = GetAncestor(focus, GA_ROOT);
 	HWND toolbar = GetDlgItem(dialog, FILE_DIALOG_TOOLBAR_ID);
@@ -1386,6 +1445,7 @@ static void prepare_file_dialog(HWND focus) {
 		!subclass_file_dialog_window(toolbar)) {
 		return;
 	}
+	subclass_file_dialog_window(dialog);
 	SetWindowLongPtrW(toolbar, GWL_STYLE, GetWindowLongPtrW(toolbar, GWL_STYLE) | WS_TABSTOP);
 	HWND browser = FindWindowExW(dialog, NULL, L"ExplorerBrowserControl", NULL);
 	subclass_file_dialog_window(FindWindowExW(browser, NULL, L"NamespaceTreeControl", NULL));
@@ -1480,7 +1540,8 @@ extern "C" LRESULT CALLBACK LindaHookProc(int code, WPARAM wParam, LPARAM lParam
 			}
 		} else if (cwp->message == WM_NOTIFY && cwp->lParam != 0) {
 			handle_item_notify((const NMHDR *)cwp->lParam);
-		} else if (cwp->message == WM_GETDLGCODE) {
+		} else if (cwp->message == WM_GETDLGCODE ||
+				   (cwp->message == WM_COMMAND && LOWORD(cwp->wParam) == IDOK)) {
 			prepare_file_dialog(cwp->hwnd);
 		} else if (cwp->message == WM_MENUSELECT) {
 			handle_menu_select(cwp->hwnd, cwp->wParam, cwp->lParam);

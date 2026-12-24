@@ -436,6 +436,7 @@ bool bridge_resolve_focus_hwnd_snapshot(HWND hwnd, LONG obj_id, LONG child_id, b
 #define FILE_DIALOG_TOOLBAR_ID 200
 #define FILE_DIALOG_BACK_COMMAND 201
 #define FILE_DIALOG_BUTTON_COUNT 3
+#define FILE_DIALOG_NAME_ID 0x480
 static inline bool bridge_is_file_dialog_toolbar(HWND hwnd) {
 	wchar_t cls[32];
 	HWND dialog = GetParent(hwnd);

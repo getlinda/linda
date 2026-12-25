@@ -840,9 +840,7 @@ class AtSpiBuffer(VirtualBuffer):
 		"""The text say all reads next, while it reads this buffer."""
 		from speech import sayAll
 
-		handler = sayAll.SayAllHandler
-		active = handler._getActiveSayAll() if handler is not None else None
-		reader = getattr(active, "reader", None)
+		reader = getattr(sayAll.SayAllHandler._getActiveSayAll(), "reader", None)
 		if isinstance(reader, textInfos.offsets.OffsetsTextInfo) and reader.obj is self:
 			return reader
 		return None

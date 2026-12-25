@@ -15,7 +15,6 @@ audio tests) never pull in GTK. The settings UI lives in ``linuxPlatform.soundTh
 
 from __future__ import annotations
 
-import builtins
 import contextlib
 import json
 import os
@@ -43,11 +42,6 @@ OVERRIDE_FILE_PREFIX = "file:"
 USER_THEMES_SUBDIR = "soundThemes"
 
 
-def _tr(text: str) -> str:
-	translate = getattr(builtins, "_", None)
-	return translate(text) if callable(translate) else text
-
-
 @dataclass(frozen=True)
 class SoundEvent:
 	"""One built-in wave sound event that a theme or per-sound setting can customize."""
@@ -67,97 +61,97 @@ SOUND_EVENTS: tuple[SoundEvent, ...] = (
 		"start",
 		"start.wav",
 		# Translators: Name of the startup sound in Sound Themes settings.
-		lambda: _tr("Startup"),
+		lambda: _("Startup"),
 	),
 	SoundEvent(
 		"exit",
 		"exit.wav",
 		# Translators: Name of the exit sound in Sound Themes settings.
-		lambda: _tr("Exit"),
+		lambda: _("Exit"),
 	),
 	SoundEvent(
 		"error",
 		"error.wav",
 		# Translators: Name of the error sound in Sound Themes settings.
-		lambda: _tr("Error"),
+		lambda: _("Error"),
 	),
 	SoundEvent(
 		"browseMode",
 		"browseMode.wav",
 		# Translators: Name of the browse mode sound in Sound Themes settings.
-		lambda: _tr("Browse mode"),
+		lambda: _("Browse mode"),
 	),
 	SoundEvent(
 		"focusMode",
 		"focusMode.wav",
 		# Translators: Name of the focus mode sound in Sound Themes settings.
-		lambda: _tr("Focus mode"),
+		lambda: _("Focus mode"),
 	),
 	SoundEvent(
 		"textError",
 		"textError.wav",
 		# Translators: Name of the spelling and grammar error sound in Sound Themes settings.
-		lambda: _tr("Spelling and grammar error"),
+		lambda: _("Spelling and grammar error"),
 	),
 	SoundEvent(
 		"suggestionsOpened",
 		"suggestionsOpened.wav",
 		# Translators: Name of the auto-suggestions opened sound in Sound Themes settings.
-		lambda: _tr("Auto-suggestions opened"),
+		lambda: _("Auto-suggestions opened"),
 	),
 	SoundEvent(
 		"suggestionsClosed",
 		"suggestionsClosed.wav",
 		# Translators: Name of the auto-suggestions closed sound in Sound Themes settings.
-		lambda: _tr("Auto-suggestions closed"),
+		lambda: _("Auto-suggestions closed"),
 	),
 	SoundEvent(
 		"screenCurtainOn",
 		"screenCurtainOn.wav",
 		# Translators: Name of the Screen Curtain enabled sound in Sound Themes settings.
-		lambda: _tr("Screen Curtain on"),
+		lambda: _("Screen Curtain on"),
 	),
 	SoundEvent(
 		"screenCurtainOff",
 		"screenCurtainOff.wav",
 		# Translators: Name of the Screen Curtain disabled sound in Sound Themes settings.
-		lambda: _tr("Screen Curtain off"),
+		lambda: _("Screen Curtain off"),
 	),
 	SoundEvent(
 		"connected",
 		"connected.wav",
 		# Translators: Name of the Remote Access connected sound in Sound Themes settings.
-		lambda: _tr("Remote Access connected"),
+		lambda: _("Remote Access connected"),
 	),
 	SoundEvent(
 		"disconnected",
 		"disconnected.wav",
 		# Translators: Name of the Remote Access disconnected sound in Sound Themes settings.
-		lambda: _tr("Remote Access disconnected"),
+		lambda: _("Remote Access disconnected"),
 	),
 	SoundEvent(
 		"controlling",
 		"controlling.wav",
 		# Translators: Name of the Remote Access controlling sound in Sound Themes settings.
-		lambda: _tr("Remote Access controlling"),
+		lambda: _("Remote Access controlling"),
 	),
 	SoundEvent(
 		"controlled",
 		"controlled.wav",
 		# Translators: Name of the Remote Access controlled sound in Sound Themes settings.
-		lambda: _tr("Remote Access controlled"),
+		lambda: _("Remote Access controlled"),
 	),
 	SoundEvent(
 		"clipboardPush",
 		"clipboardPush.wav",
 		# Translators: Name of the Remote Access clipboard sent sound in Sound Themes settings.
-		lambda: _tr("Remote Access clipboard sent"),
+		lambda: _("Remote Access clipboard sent"),
 	),
 	SoundEvent(
 		"clipboardReceive",
 		"clipboardReceive.wav",
 		# Translators: Name of the Remote Access clipboard received sound in Sound Themes settings.
-		lambda: _tr("Remote Access clipboard received"),
+		lambda: _("Remote Access clipboard received"),
 	),
 )
 
@@ -236,7 +230,7 @@ def availableThemes() -> list[SoundTheme]:
 		SoundTheme(
 			id=DEFAULT_THEME,
 			# Translators: Display name of the default Onj sound theme.
-			name=_tr("Onj"),
+			name=_("Onj"),
 			directory=os.path.join(builtInThemesDir(), DEFAULT_THEME),
 			fallback=LEGACY_THEME,
 			builtIn=True,
@@ -244,7 +238,7 @@ def availableThemes() -> list[SoundTheme]:
 		SoundTheme(
 			id=LEGACY_THEME,
 			# Translators: Display name of the legacy (classic) sound theme.
-			name=_tr("Legacy"),
+			name=_("Legacy"),
 			directory=appWavesDir(),
 			fallback=None,
 			builtIn=True,

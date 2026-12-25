@@ -348,8 +348,6 @@ def _readHwmonTemp(hwmonDir: str, preferredLabels: tuple[str, ...]) -> float | N
 
 
 def _readHwmonCpuTemp(hwmonRoot: str) -> float | None:
-	if not os.path.isdir(hwmonRoot):
-		return None
 	try:
 		hwmonDirs = sorted(os.listdir(hwmonRoot))
 	except OSError:
@@ -369,8 +367,6 @@ def _readHwmonCpuTemp(hwmonRoot: str) -> float | None:
 
 
 def _readThermalZoneCpuTemp(thermalRoot: str) -> float | None:
-	if not os.path.isdir(thermalRoot):
-		return None
 	try:
 		zones = sorted(os.listdir(thermalRoot))
 	except OSError:
@@ -556,8 +552,7 @@ def parseMountInfo(path: str = "/proc/self/mountinfo") -> list[MountEntry]:
 def _baseBlockDeviceName(source: str) -> str | None:
 	if not source.startswith("/dev/"):
 		return None
-	resolved = os.path.realpath(source) if os.path.exists(source) else source
-	name = os.path.basename(resolved)
+	name = os.path.basename(os.path.realpath(source))
 	if not name:
 		return None
 	match = _NVME_OR_MMC_PART.match(name)
@@ -619,7 +614,7 @@ def _selectMounts(entries: Sequence[MountEntry]) -> list[MountEntry]:
 		if entry.mountPoint == "/" and not entry.source.startswith("/dev/"):
 			key = f"root:{entry.mountPoint}"
 		elif entry.source.startswith("/dev/"):
-			key = os.path.realpath(entry.source) if os.path.exists(entry.source) else entry.source
+			key = os.path.realpath(entry.source)
 		else:
 			key = f"{entry.fstype}:{entry.source}"
 		existing = localBySource.get(key)
@@ -770,8 +765,6 @@ def formatStorageReport(filesystems: Sequence[FilesystemUsage], sizeStyle: str |
 def readOsRelease(paths: Sequence[str] = ("/etc/os-release", "/usr/lib/os-release")) -> dict[str, str]:
 	"""Parse freedesktop ``os-release`` key-value pairs."""
 	for path in paths:
-		if not os.path.isfile(path):
-			continue
 		try:
 			with open(path, encoding="utf-8", errors="replace") as f:
 				lines = f.readlines()

@@ -14,7 +14,6 @@ without spawning external processes. Proprietary NVIDIA GPUs are queried via
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 import shutil
@@ -52,17 +51,10 @@ class GpuTelemetry:
 
 def isSecureMode() -> bool:
 	"""Whether Linda is running in secure mode or on a display manager greeter."""
-	with contextlib.suppress(ImportError, AttributeError):
-		import globalVars
+	import globalVars
+	from utils.security import isRunningOnSecureDesktop
 
-		if getattr(globalVars.appArgs, "secure", False):
-			return True
-	with contextlib.suppress(ImportError, AttributeError):
-		from utils.security import isRunningOnSecureDesktop
-
-		if isRunningOnSecureDesktop():
-			return True
-	return False
+	return globalVars.appArgs.secure or isRunningOnSecureDesktop()
 
 
 def _readText(path: str) -> str | None:
@@ -96,8 +88,6 @@ def _parseFloat(raw: str | None) -> float | None:
 
 def _readDeviceHwmonTemp(deviceDir: str) -> float | None:
 	hwmonRoot = os.path.join(deviceDir, "hwmon")
-	if not os.path.isdir(hwmonRoot):
-		return None
 	try:
 		hwmonEntries = sorted(os.listdir(hwmonRoot))
 	except OSError:
@@ -131,10 +121,10 @@ def _readDeviceHwmonTemp(deviceDir: str) -> float | None:
 
 
 def _readDriverName(deviceDir: str) -> str | None:
-	driverLink = os.path.join(deviceDir, "driver")
-	if not os.path.exists(driverLink):
+	try:
+		return os.path.basename(os.readlink(os.path.join(deviceDir, "driver")))
+	except OSError:
 		return None
-	return os.path.basename(os.path.realpath(driverLink))
 
 
 class BaseGpuProvider:
@@ -152,8 +142,6 @@ class DrmSysfsGpuProvider(BaseGpuProvider):
 		self._skipNvidia = skipNvidia
 
 	def collect(self) -> list[GpuTelemetry]:
-		if not os.path.isdir(self._drmRoot):
-			return []
 		try:
 			entries = os.listdir(self._drmRoot)
 		except OSError:
@@ -172,8 +160,6 @@ class DrmSysfsGpuProvider(BaseGpuProvider):
 		return items
 
 	def _readCard(self, deviceDir: str) -> GpuTelemetry | None:
-		if not os.path.isdir(deviceDir):
-			return None
 		driver = _readDriverName(deviceDir)
 		if self._skipNvidia and driver == "nvidia":
 			return None
@@ -220,7 +206,7 @@ class NvidiaGpuProvider(BaseGpuProvider):
 
 	def _findNvidiaSmi(self) -> str | None:
 		found = shutil.which("nvidia-smi")
-		if found and os.path.isfile(found):
+		if found:
 			return found
 		for candidate in _NVIDIA_SMI_FALLBACK_PATHS:
 			if os.path.isfile(candidate):

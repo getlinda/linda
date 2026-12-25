@@ -383,8 +383,6 @@ def _queryIwLink(
 
 
 def _listWirelessIfaces(sysNetRoot: str) -> list[str]:
-	if not os.path.isdir(sysNetRoot):
-		return []
 	try:
 		ifaces = sorted(os.listdir(sysNetRoot))
 	except OSError:
@@ -484,11 +482,8 @@ def _playWifiSound(connected: bool) -> None:
 	import nvwave
 
 	waveName = "connected.wav" if connected else "disconnected.wav"
-	wavePath = applicationResources.dataPath("waves", waveName)
-	if not os.path.isfile(wavePath):
-		return
 	try:
-		nvwave.playWaveFile(wavePath)
+		nvwave.playWaveFile(applicationResources.dataPath("waves", waveName))
 	except Exception:
 		log.debug("Failed to play Wi-Fi notification wave", exc_info=True)
 

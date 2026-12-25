@@ -262,6 +262,9 @@ def test_linuxProcAndSysReadersWithSyntheticFiles(tmp_path: Path):
 		import os
 		import subprocess
 		from types import SimpleNamespace
+
+		# First, as NVDA imports it: the modules utils.security needs import each other.
+		import config  # noqa: F401
 		from linuxPlatform.resourceMonitor import gpu, network, system
 
 		statPath = {str(statPath)!r}

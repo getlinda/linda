@@ -344,8 +344,7 @@ class ResourceMonitorLayerController:
 		with contextlib.suppress(ImportError, KeyError, AttributeError, TypeError):
 			import config
 
-			if config.conf is not None:
-				timeoutMs = int(config.conf["keyboard"]["multiPressTimeout"])
+			timeoutMs = int(config.conf["keyboard"]["multiPressTimeout"])
 		# Add a small grace margin so a second press right at multiPressTimeout is still caught.
 		delaySec = max(0.05, timeoutMs / 1000.0 + 0.05)
 		generation = self._timerGeneration

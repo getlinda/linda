@@ -122,8 +122,7 @@ def getConfigValue(key: str, default: Any) -> Any:
 	with contextlib.suppress(ImportError, KeyError, AttributeError, TypeError):
 		import config
 
-		if config.conf is not None:
-			return config.conf["resourceMonitor"][key]
+		return config.conf["resourceMonitor"][key]
 	return default
 
 

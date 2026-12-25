@@ -873,7 +873,8 @@ def _layoutUsesInputMethod() -> bool:
 	source that follows none."""
 	from linuxPlatform import inputHook
 
-	return bool(getattr(getattr(inputHook._source, "layout", None), "inputMethod", False))
+	layout = inputHook._source.layout if inputHook._source is not None else None
+	return layout is not None and layout.inputMethod
 
 
 def _startLayoutCheck() -> LayoutCheck | None:

@@ -371,6 +371,7 @@ def test_syncConfigurationTriesAgainAfterAFailure(tmp_path: Path):
 		def stop(self) -> None:
 			calls.append("stop")
 
+	source = SimpleNamespace(isWatchingControllers=False, setControllerInterrupt=lambda mode, deadZone: None)
 	origWatcher = ci._FallbackWatcher
 	ci._FallbackWatcher = FakeWatcher
 	states = []
@@ -379,7 +380,7 @@ def test_syncConfigurationTriesAgainAfterAFailure(tmp_path: Path):
 		config.conf["keyboard"]["controllerDeadZone"] = 25
 		for advance in (0.0, 1.0, ci._SYNC_RETRY_S, ci._SYNC_RETRY_S, 1.0):
 			clock[0] += advance
-			ci.syncConfiguration(None)
+			ci.syncConfiguration(source)
 			states.append(ci._fallback is not None)
 	finally:
 		ci.stop()

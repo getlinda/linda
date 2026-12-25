@@ -31,10 +31,15 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
+from typing import TYPE_CHECKING
 
 from logHandler import log
 
 from . import VIRTUAL_KEYBOARD, CaptureMode, GestureKey, KeyEvent, KeySource, keydClient
+
+if TYPE_CHECKING:
+	from .desktopLayout import LayoutSnapshot
+	from .kernel import KernelKeySource
 
 #: The routes the configuration names: the helper when it admits NVDA, and the X display otherwise; the
 #: X display alone.
@@ -75,6 +80,10 @@ class RoutedKeySource:
 	#: stay so: a route that reads them otherwise words its own.
 	_withoutKernel = "Keys are read from the X display"
 	_staysWithout = "Keys stay with the X display"
+	#: Whether a key sent to the programs goes anywhere, as one sent through the X display does.
+	canSend = True
+	#: The desktop's keyboard layout, where NVDA follows the desktop's settings and not the X display's.
+	layout: "LayoutSnapshot | None" = None
 
 	def __init__(
 		self,
@@ -198,6 +207,15 @@ class RoutedKeySource:
 			self._x = source
 			self._replay(source)
 		log.info(f"{self._withoutKernel}: {why}")
+
+	def pointerSource(self) -> "KernelKeySource | None":
+		"""The kernel source that moves the pointer; None where the X display does."""
+		return None
+
+	def setExternalForeground(self, processID: int | None) -> None:
+		"""Take processID's application as the one in front, though AT-SPI never says so, as of Wine's;
+		None for no such application. Only a route that captures a document's keys by AT-SPI's window
+		events needs telling."""
 
 	def stop(self) -> None:
 		self._stopping = True

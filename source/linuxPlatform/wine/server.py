@@ -9,6 +9,7 @@ and disabled with LINDA_WINE_BRIDGE=off).
 from __future__ import annotations
 
 import collections
+import contextlib
 import hmac
 import json
 import math
@@ -889,10 +890,8 @@ class WineBridgeServer:
 				listeners.append(listener)
 
 	def unregisterEventListener(self, method: str | None, listener: EventListener) -> None:
-		with self._handlersLock:
-			listeners = self._eventListeners.get(method)
-			if listeners and listener in listeners:
-				listeners.remove(listener)
+		with self._handlersLock, contextlib.suppress(KeyError, ValueError):
+			self._eventListeners[method].remove(listener)
 
 	def _handlePing(
 		self,
@@ -1034,15 +1033,11 @@ class WineBridgeServer:
 			return
 		real = os.path.realpath(path)
 		with self._shmLock:
-			removed = False
-			if path in self._shmPaths:
-				del self._shmPaths[path]
-				removed = True
-			if real in self._shmPaths:
-				del self._shmPaths[real]
-				removed = True
-			if not removed:
+			# The path comes from the bridge, so only a file made here may be deleted.
+			if self._shmPaths.keys().isdisjoint((path, real)):
 				return
+			self._shmPaths.pop(path, None)
+			self._shmPaths.pop(real, None)
 		try:
 			os.unlink(real)
 		except OSError:
@@ -1198,9 +1193,8 @@ def registerEventListener(method: str | None, listener: EventListener) -> None:
 
 def unregisterEventListener(method: str | None, listener: EventListener) -> None:
 	with _moduleLock:
-		listeners = _globalEventListeners.get(method)
-		if listeners and listener in listeners:
-			listeners.remove(listener)
+		with contextlib.suppress(KeyError, ValueError):
+			_globalEventListeners[method].remove(listener)
 		srv = _server
 	if srv is not None:
 		srv.unregisterEventListener(method, listener)

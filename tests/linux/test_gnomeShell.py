@@ -307,6 +307,9 @@ class Client:
 	def desktop(self):
 		return DESKTOP
 
+	def processID(self, n):
+		return 0
+
 	def parent(self, n):
 		return parents.get(n.key)
 

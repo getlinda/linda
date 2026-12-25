@@ -437,7 +437,7 @@ handler.liveRegions.handle = lambda event: False
 handler._processFocus = lambda event, mayRetry=True: (processedFocus.append(event[1].path), True)[1]
 handler._nvdaEvents = lambda event: []
 handler._isWithheldWhileLocked = lambda node: False
-handler._isMenuItemSelection = lambda event: False
+handler._isPresentationSelection = lambda event: False
 handler._pumpShown = lambda: None
 handler._retries.clear()
 handler._rescans.clear()

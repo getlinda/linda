@@ -21,6 +21,7 @@ The exit status says how it ended: see the EXIT_ constants.
 """
 
 import argparse
+import contextlib
 import logging
 import math
 import os
@@ -377,9 +378,9 @@ def _captureOutput(path: str) -> None:
 
 def _copyConfiguration(source: str, destination: str) -> None:
 	"""Copy what the say mode reads of a configuration directory: nvda.ini and the speech dictionaries."""
-	if os.path.isfile(os.path.join(source, "nvda.ini")):
+	with contextlib.suppress(FileNotFoundError):
 		shutil.copyfile(os.path.join(source, "nvda.ini"), os.path.join(destination, "nvda.ini"))
-	if os.path.isdir(os.path.join(source, "speechDicts")):
+	with contextlib.suppress(FileNotFoundError):
 		shutil.copytree(os.path.join(source, "speechDicts"), os.path.join(destination, "speechDicts"))
 
 

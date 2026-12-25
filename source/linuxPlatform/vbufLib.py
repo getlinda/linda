@@ -199,7 +199,7 @@ def place(handle: int, where: tuple[int, int, int]) -> int | None:
 
 def VBuf_destroyBuffer(handleRef) -> None:
 	"""Upstream passes byref() of the buffer handle, and expects it cleared."""
-	handle = handleRef._obj if hasattr(handleRef, "_obj") else handleRef.contents
+	handle = handleRef._obj
 	if handle.value:
 		lib().VBufLinux_destroy(handle.value)
 	handle.value = None

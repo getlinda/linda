@@ -124,8 +124,6 @@ def _isTerminalFocus() -> bool:
 	from NVDAObjects.behaviors import Terminal
 
 	focus = api.getFocusObject()
-	if focus is None:
-		return False
 	if isinstance(focus, Terminal):
 		return True
 	return focus.__dict__.get("role") == _terminalRole()

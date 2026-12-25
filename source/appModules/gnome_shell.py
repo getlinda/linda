@@ -471,11 +471,8 @@ def _reportSearchResult(result: NVDAObject) -> None:
 
 
 def _focusIsInApp(appModule: appModuleHandler.AppModule) -> bool:
-	focus = api.getFocusObject()
-	if focus is None:
-		return False
 	try:
-		return focus.appModule is appModule
+		return api.getFocusObject().appModule is appModule
 	except Exception:  # noqa: BLE001
 		return False
 

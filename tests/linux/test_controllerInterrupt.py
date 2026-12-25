@@ -443,6 +443,7 @@ def test_fallbackWatcherThreadReadsPipeAndCancelsSpeech(tmp_path: Path):
 	import os
 	import struct
 	import time
+	from types import SimpleNamespace
 
 	import api
 	import queueHandler
@@ -455,7 +456,7 @@ def test_fallbackWatcherThreadReadsPipeAndCancelsSpeech(tmp_path: Path):
 	origCancel = speech.cancelSpeech
 	origGetFocus = api.getFocusObject
 	speech.cancelSpeech = lambda: cancelled.append(1)
-	api.getFocusObject = lambda: None
+	api.getFocusObject = lambda: SimpleNamespace(sleepMode=False, SLEEP_FULL="full")
 	watcher = ci._FallbackWatcher(keydClient.CONTROLLER_BUTTONS_AND_STICKS, 25)
 	watcher._rescan = lambda: None
 	watcher._devices["event99"] = ci._OpenController(

@@ -589,7 +589,7 @@ class WineBuffer(VirtualBuffer):
 
 	def _adoptFocus(self) -> None:
 		focus = api.getFocusObject()
-		if focus is None or focus.treeInterceptor is not None or focus not in self:
+		if focus.treeInterceptor is not None or focus not in self:
 			return
 		focus.treeInterceptor = self
 		try:
@@ -692,8 +692,7 @@ class WineBuffer(VirtualBuffer):
 	def event_treeInterceptor_loseFocus(self) -> None:
 		focus = api.getFocusObject()
 		self._exitedToApplication = bool(
-			focus is not None
-			and getattr(focus, "sessionId", None) == self._sessionId
+			getattr(focus, "sessionId", None) == self._sessionId
 			and self._hwnd
 			and focus.windowHandle == self._hwnd
 			and self._isNVDAObjectInApplication(focus)

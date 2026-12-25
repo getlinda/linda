@@ -309,7 +309,7 @@ def captureModeFor(focus) -> CaptureMode:
 	so asking for it calls nothing in the application, and whether the focus is such an item is a fact
 	of its class.
 	"""
-	if os.environ.get(BROWSE_KEYS_VARIABLE, "") == "off" or focus is None:
+	if os.environ.get(BROWSE_KEYS_VARIABLE, "") == "off":
 		return "off"
 	import browseMode
 

@@ -392,7 +392,7 @@ def _cancelSpeechOnMainThread() -> None:
 	import speech
 
 	focus = api.getFocusObject()
-	if focus is not None and getattr(focus, "sleepMode", False) is getattr(focus, "SLEEP_FULL", object()):
+	if focus.sleepMode == focus.SLEEP_FULL:
 		return
 	speech.cancelSpeech()
 

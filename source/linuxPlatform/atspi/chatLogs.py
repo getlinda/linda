@@ -297,7 +297,7 @@ def _speak(text: str, node, visibleOnly: bool = False) -> None:
 	if handler._isWithheldWhileLocked(node):
 		return
 	focus = api.getFocusObject()
-	if focus is not None and focus.sleepMode == focus.SLEEP_FULL:
+	if focus.sleepMode == focus.SLEEP_FULL:
 		return
 	if visibleOnly:
 		try:

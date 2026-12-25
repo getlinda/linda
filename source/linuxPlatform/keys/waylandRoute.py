@@ -410,7 +410,7 @@ class WaylandRoute(RoutedKeySource):
 				_("If typing stops reaching programs, hold Backspace, Escape and Enter together."),
 			)
 
-	def _onDevice(self, status: int, detail: int = 0) -> None:
+	def _onDevice(self, status: int, detail: int) -> None:
 		"""On the thread that answers keys, so it only records and wakes the route, which times the settling."""
 		unheard = (keydClient.DEVICE_BUSY, keydClient.DEVICE_IGNORED, keydClient.DEVICE_WAITING)
 		if status in unheard and not self._saidUnheard:

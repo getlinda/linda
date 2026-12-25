@@ -1871,11 +1871,7 @@ class KernelKeySource:
 					self._tell(self._environment.noteLocks, self._locks, now)
 			case keydClient.Device():
 				if self._environment is not None:
-					noteDevice = getattr(self._environment, "noteDeviceDetail", None)
-					if callable(noteDevice):
-						self._tell(noteDevice, message.status, message.detail)
-					else:
-						self._tell(self._environment.noteDevice, message.status)
+					self._tell(self._environment.noteDevice, message.status, message.detail)
 				status = keydClient.DEVICE_NAMES.get(message.status, f"in state {message.status}")
 				log.info(f"linda-keyd: keyboard {message.device} {message.name!r} {status}")
 				if message.status == keydClient.DEVICE_HELD and not self._holding:
@@ -2257,12 +2253,9 @@ class KernelKeySource:
 
 	def _environmentSettled(self, now: float) -> bool:
 		"""Whether no chord that may move the focus waits for its window event, as the environment says;
-		one that cannot say is taken as settled, which asks nothing more of it than before."""
-		settled = getattr(self._environment, "settled", None)
-		if settled is None:
-			return True
+		one that fails to say is taken as settled."""
 		try:
-			return bool(settled(now))
+			return self._environment.settled(now)
 		except Exception:  # noqa: BLE001
 			_logEnvironmentError("Asking the kernel key source's environment whether the focus is settled")
 			return True

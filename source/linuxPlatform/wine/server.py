@@ -146,9 +146,7 @@ def parseBindOverride(spec: str | None = None) -> tuple[str, int]:
 
 def _defaultRequestPump(immediate: bool = False) -> None:
 	core = sys.modules.get("core")
-	if core is None:
-		return
-	if getattr(core, "_hasShutdownBeenTriggered", False) or getattr(core, "_pump", None) is None:
+	if core is None or core._hasShutdownBeenTriggered or core._pump is None:
 		return
 	try:
 		core.requestPump(immediate=immediate)
@@ -158,9 +156,7 @@ def _defaultRequestPump(immediate: bool = False) -> None:
 
 def _isShuttingDown() -> bool:
 	core = sys.modules.get("core")
-	if core is None:
-		return False
-	return bool(getattr(core, "_hasShutdownBeenTriggered", False))
+	return core is not None and core._hasShutdownBeenTriggered
 
 
 @dataclass
@@ -654,9 +650,7 @@ class WineBridgeServer:
 			},
 			separators=(",", ":"),
 		).encode("utf-8")
-		flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
-		if hasattr(os, "O_NOFOLLOW"):
-			flags |= os.O_NOFOLLOW
+		flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW
 		tmpPath = f"{self._infoPath}.{os.getpid()}.{secrets.token_hex(8)}.tmp"
 		fd = os.open(tmpPath, flags, 0o600)
 		try:
@@ -993,9 +987,7 @@ class WineBridgeServer:
 			return ""
 		self._removeOldShmFiles()
 		directory = lindaRuntimeDir()
-		flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
-		if hasattr(os, "O_NOFOLLOW"):
-			flags |= os.O_NOFOLLOW
+		flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW
 		with self._shmLock:
 			self._shmSeq += 1
 			seq = self._shmSeq
@@ -1075,12 +1067,9 @@ _globalEventListeners: dict[str | None, list[EventListener]] = {}
 
 
 def _isSecureMode() -> bool:
-	try:
-		import globalVars
+	import globalVars
 
-		return bool(getattr(getattr(globalVars, "appArgs", None), "secure", False))
-	except Exception:  # noqa: BLE001
-		return False
+	return globalVars.appArgs.secure
 
 
 def start() -> None:

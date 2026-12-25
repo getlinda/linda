@@ -603,9 +603,7 @@ def _atomicWriteJson(path: Path, data: object, mode: int = 0o600) -> None:
 	path.parent.mkdir(parents=True, exist_ok=True)
 	payload = json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8")
 	tmp = path.parent / f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
-	flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
-	if hasattr(os, "O_NOFOLLOW"):
-		flags |= os.O_NOFOLLOW
+	flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW
 	fd = os.open(tmp, flags, mode)
 	try:
 		try:
@@ -933,9 +931,7 @@ def mirrorBridgeInfoToPrefix(prefix: Path, infoPath: str | Path) -> bool:
 	except OSError:
 		return False
 	tmp = programDataLinda / f".{BRIDGE_INFO_FILENAME}.{os.getpid()}.{secrets.token_hex(6)}.tmp"
-	flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
-	if hasattr(os, "O_NOFOLLOW"):
-		flags |= os.O_NOFOLLOW
+	flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW
 	fd = os.open(tmp, flags, 0o600)
 	try:
 		try:
@@ -1317,7 +1313,7 @@ def cliMain(argv: list[str]) -> NoReturn:
 
 	targetPrefix = args.winePrefix if args.winePrefix is not None else args.positionalPrefix
 	try:
-		if getattr(args, "unsetup_wine", False):
+		if args.unsetup_wine:
 			result = unsetupPrefix(targetPrefix, wineLoader=args.wineLoader)
 		else:
 			result = setupPrefix(
@@ -1336,7 +1332,7 @@ def cliMain(argv: list[str]) -> NoReturn:
 	if args.jsonOut:
 		print(json.dumps({"ok": True, **result}), flush=True)
 	else:
-		if getattr(args, "unsetup_wine", False):
+		if args.unsetup_wine:
 			print(f"Removed Linda Wine setup from {result['prefix']}.", flush=True)
 		else:
 			print(

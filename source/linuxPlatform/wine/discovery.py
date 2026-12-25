@@ -105,12 +105,9 @@ def _isTruthy(value: str | None) -> bool:
 
 
 def _isSecureMode() -> bool:
-	try:
-		import globalVars
+	import globalVars
 
-		return bool(getattr(getattr(globalVars, "appArgs", None), "secure", False))
-	except Exception:  # noqa: BLE001
-		return False
+	return globalVars.appArgs.secure
 
 
 def shouldEnableDiscovery() -> bool:
@@ -796,26 +793,19 @@ class WinePrefixDiscovery:
 		if stdinPipe is None:
 			return
 		try:
-			if proc.poll() is None and not getattr(stdinPipe, "closed", False):
+			with stdinPipe:
 				stdinPipe.write(b"quit\n")
-				stdinPipe.flush()
 		except (OSError, ValueError):
+			# It has already gone, or its pipe is closed.
 			pass
-		finally:
-			try:
-				if not getattr(stdinPipe, "closed", False):
-					stdinPipe.close()
-			except (OSError, ValueError):
-				pass
-			proc.stdin = None
+		proc.stdin = None
 
 	def _abortSpawnedProc(self, proc: subprocess.Popen[bytes]) -> None:
 		stdinPipe = proc.stdin
 		if stdinPipe is not None:
 			try:
-				if not getattr(stdinPipe, "closed", False):
-					stdinPipe.close()
-			except (OSError, ValueError):
+				stdinPipe.close()
+			except OSError:
 				pass
 			proc.stdin = None
 		self._terminateProc(proc, time.monotonic())
@@ -1244,9 +1234,8 @@ class WinePrefixDiscovery:
 				stdinPipe = proc.stdin
 				if stdinPipe is not None:
 					try:
-						if not getattr(stdinPipe, "closed", False):
-							stdinPipe.close()
-					except (OSError, ValueError):
+						stdinPipe.close()
+					except OSError:
 						pass
 					proc.stdin = None
 				with self._lock:

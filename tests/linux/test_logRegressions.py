@@ -653,7 +653,13 @@ fakeReplacement = object()
 vbufLib.buildReplacement = lambda stream: built.append(stream) or fakeReplacement
 queueHandler.queueFunction = lambda q, fn, *args: queued.append((fn.__name__, args))
 
-buf = types.SimpleNamespace(busName=":1.90", docPath="/doc/spa", VBufHandle=1, applyUpdate=lambda stream: False)
+buf = types.SimpleNamespace(
+	busName=":1.90",
+	docPath="/doc/spa",
+	VBufHandle=1,
+	applyUpdate=lambda stream: False,
+	onEngineEvents=lambda events, info: None,
+)
 vbufUpdates._requestResync = lambda *args: None
 vbufUpdates._release = lambda *args, **kwargs: None
 stream = types.SimpleNamespace(replacement=None)

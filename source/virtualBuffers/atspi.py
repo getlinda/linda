@@ -26,7 +26,7 @@ import ui
 import winUser
 import XMLFormatting
 from controlTypes import DescriptionFrom, IsCurrent, OutputReason, Role, State
-from linuxPlatform import pointer, vbufEngine, vbufLib
+from linuxPlatform import pointer, vbufEngine, vbufLib, vbufUpdates
 from linuxPlatform.atspi import accessibleFor, handler
 from linuxPlatform.atspi.client import AppHung, Node, NodeGone
 from linuxPlatform.atspi.textSource import TextSource, toolkitOf, unitFor
@@ -40,12 +40,6 @@ from . import (
 	VirtualBuffer,
 	VirtualBufferTextInfo,
 )
-
-try:
-	from linuxPlatform import vbufUpdates
-except ImportError:
-	# Without the update thread a buffer keeps the page as it was rendered, until NVDA+F5.
-	vbufUpdates = None
 
 #: The object path every accessible of the ATK bridge and of Qt has, with a number at its end.
 _PATH_PREFIX = "/org/a11y/atspi/accessible/"
@@ -722,10 +716,9 @@ class AtSpiBuffer(VirtualBuffer):
 		self.complete = bool(info.get("complete"))
 		self._tables.clear()
 		self._linkUris.clear()
-		if vbufUpdates is not None:
-			vbufUpdates.register(self)
+		vbufUpdates.register(self)
 		self._takeFocus()
-		if (info.get("busy") or vbufLib.lib().VBuf_getTextLength(handle) == 0) and vbufUpdates is not None:
+		if info.get("busy") or vbufLib.lib().VBuf_getTextLength(handle) == 0:
 			import wx
 
 			self._loadHoldUntil = time.monotonic() + LOAD_HOLD_SECONDS
@@ -896,10 +889,8 @@ class AtSpiBuffer(VirtualBuffer):
 				if isinstance(cause, NodeGone):
 					log.debugWarning("doAction failed because object is gone")
 					if cur is obj and not _retried and isinstance(curNode, Node):
-						resync = getattr(vbufEngine, "resync", None)
-						if callable(resync):
-							self._pendingActivateRetry = (time.monotonic(), curNode)
-							resync(self.busName, self.docPath)
+						self._pendingActivateRetry = (time.monotonic(), curNode)
+						vbufEngine.resync(self.busName, self.docPath)
 					return
 				log.debugWarning("doAction failed")
 			if cur.hasIrrelevantLocation:
@@ -924,23 +915,17 @@ class AtSpiBuffer(VirtualBuffer):
 			if tried and not canClick:
 				browseMode._sayCannotClick()
 		if activated:
-			reconcile = getattr(vbufEngine, "reconcile", None)
-			if callable(reconcile):
-				reconcile(self.busName, self.docPath)
+			vbufEngine.reconcile(self.busName, self.docPath)
 
 	def _unwatch(self) -> None:
-		unwatch = getattr(vbufEngine, "unwatch", None)
-		# An engine that does not watch documents has nothing to forget.
-		if unwatch is not None:
-			try:
-				unwatch(self.busName, self.docPath)
-			except Exception:
-				log.exception("The engine could not stop watching the document")
+		try:
+			vbufEngine.unwatch(self.busName, self.docPath)
+		except Exception:
+			log.exception("The engine could not stop watching the document")
 
 	def unloadBuffer(self):
 		self._pendingActivateRetry = None
-		if vbufUpdates is not None:
-			vbufUpdates.unregister(self)
+		vbufUpdates.unregister(self)
 		self._unwatch()
 		if self.VBufHandle:
 			vbufLib.destroy(self.VBufHandle.value)

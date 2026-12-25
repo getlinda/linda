@@ -137,7 +137,7 @@ def update(handle: int, stream: "Stream") -> bool:
 	:return: Whether everything was applied. A malformed batch changes nothing; a batch that names a
 		field the buffer no longer has applies the rest.
 	"""
-	replacement = getattr(stream, "replacement", None)
+	replacement = stream.replacement
 	if replacement is not None and lib().VBufLinux_adopt(handle, *replacement):
 		return True
 	return bool(lib().VBufLinux_update(handle, stream.pointer, stream.length))

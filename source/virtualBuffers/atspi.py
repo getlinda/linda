@@ -267,7 +267,7 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 			self._addTableFacts(attrs)
 		if State.LINKED in states:
 			value = attrs.get("value")
-			if not value and hasattr(self.obj, "_linkUriForId"):
+			if not value:
 				try:
 					value = self.obj._linkUriForId(
 						int(attrs["controlIdentifier_docHandle"]),
@@ -277,9 +277,7 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 					value = ""
 			if value:
 				attrs["value"] = value
-				if hasattr(self.obj, "getLinkTypeInDocument") and (
-					linkType := self.obj.getLinkTypeInDocument(value)
-				):
+				if linkType := self.obj.getLinkTypeInDocument(value):
 					states.add(linkType)
 		attrs["role"] = role
 		attrs["states"] = states
@@ -398,7 +396,7 @@ class AtSpiBufferTextInfo(VirtualBufferTextInfo):
 				return None
 			obj = obj.parent
 			walkedUp = True
-		if obj is None or "Text" not in obj.atspiInterfaces:
+		if obj is None:
 			return None
 		targetDocHandle, targetID = docHandle, ID
 		if walkedUp:
@@ -619,8 +617,7 @@ class AtSpiBuffer(VirtualBuffer):
 		)
 		super().__init__(rootNVDAObject, backendName="atspi")
 		if (
-			getattr(rootNVDAObject, "atspiRole", None)
-			in ("document text", "document spreadsheet", "document presentation")
+			rootNVDAObject.atspiRole in ("document text", "document spreadsheet", "document presentation")
 			and self._forcedBrowseMode
 		):
 			self.disableAutoPassThrough = True
@@ -925,9 +922,7 @@ class AtSpiBuffer(VirtualBuffer):
 			self._loadHold = None
 			# Held, it had not been told the load was done, and would say "Loading document..." for a page
 			# already gone.
-			progress = getattr(self, "_loadProgressCallLater", None)
-			if progress is not None:
-				progress.Stop()
+			self._loadProgressCallLater.Stop()
 		super().terminate()
 
 	def _primeActions(self) -> None:
@@ -1137,7 +1132,7 @@ class AtSpiBuffer(VirtualBuffer):
 		self._focusedListItem = None
 		if reason == OutputReason.FOCUS and self.passThrough:
 			focus = api.getFocusObject()
-			if focus is not None and _localRole(focus) == Role.LISTITEM:
+			if _localRole(focus) == Role.LISTITEM:
 				self._focusedListItem = (info._startOffset, focus)
 		try:
 			return super()._set_selection(info, reason=reason)
@@ -1226,7 +1221,7 @@ class AtSpiBuffer(VirtualBuffer):
 		treeInterceptorHandler.post_browseModeStateChange.notify(browseMode=not self.passThrough)
 
 	def shouldPassThrough(self, obj, reason: OutputReason | None = None) -> bool:
-		if reason is not None and getattr(self.rootNVDAObject, "atspiRole", None) in (
+		if reason is not None and self.rootNVDAObject.atspiRole in (
 			"document text",
 			"document spreadsheet",
 			"document presentation",

@@ -21,7 +21,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from .formatting import formatPercent, formatSize, formatTemperature, tr
+from .formatting import formatPercent, formatSize, formatTemperature
 
 _DRM_CARD_RE = re.compile(r"^card(\d+)$")
 _PREFERRED_GPU_TEMP_LABELS: tuple[str, ...] = ("edge", "junction", "gpu", "composite")
@@ -287,9 +287,9 @@ def collectGpuTelemetry(providers: Sequence[BaseGpuProvider] | None = None) -> l
 def _gpuLabel(index: int, name: str | None) -> str:
 	if name:
 		# Translators: Label identifying a numbered GPU with its vendor or model name.
-		return tr("GPU {gpuNumber} ({gpuName})").format(gpuNumber=index, gpuName=name)
+		return _("GPU {gpuNumber} ({gpuName})").format(gpuNumber=index, gpuName=name)
 	# Translators: Label identifying a numbered GPU.
-	return tr("GPU {gpuNumber}").format(gpuNumber=index)
+	return _("GPU {gpuNumber}").format(gpuNumber=index)
 
 
 def formatGpuInfoReport(items: Sequence[GpuTelemetry], tempUnit: str | None = None) -> str:
@@ -299,15 +299,15 @@ def formatGpuInfoReport(items: Sequence[GpuTelemetry], tempUnit: str | None = No
 		metrics: list[str] = []
 		if item.utilization is not None:
 			# Translators: GPU utilization percentage (example: usage 25%).
-			metrics.append(tr("usage {usage}").format(usage=formatPercent(item.utilization)))
+			metrics.append(_("usage {usage}").format(usage=formatPercent(item.utilization)))
 		if item.temperatureCelsius is not None:
 			tempText = formatTemperature(item.temperatureCelsius, tempUnit)
 			# Translators: GPU temperature reading (example: temp 48 degrees Celsius).
-			metrics.append(tr("temp {temperature}").format(temperature=tempText))
+			metrics.append(_("temp {temperature}").format(temperature=tempText))
 		if not metrics:
 			# Translators: GPU detected, but usage and temperature are unavailable.
 			parts.append(
-				tr("{label}: usage and temperature unavailable.").format(
+				_("{label}: usage and temperature unavailable.").format(
 					label=_gpuLabel(index, item.name),
 				)
 			)
@@ -315,7 +315,7 @@ def formatGpuInfoReport(items: Sequence[GpuTelemetry], tempUnit: str | None = No
 		parts.append(f"{_gpuLabel(index, item.name)}: {', '.join(metrics)}.")
 	if not parts:
 		# Translators: Reported when no GPU usage or temperature data is available.
-		return tr("No GPU information available.")
+		return _("No GPU information available.")
 	return " ".join(parts)
 
 
@@ -328,7 +328,7 @@ def formatGpuMemoryReport(items: Sequence[GpuTelemetry], sizeStyle: str | None =
 		percent = max(0.0, min(100.0, item.memoryUsedBytes / item.memoryTotalBytes * 100.0))
 		# Translators: GPU memory usage (example: GPU 1 (AMD): 2.00 GB of 8.00 GB used (25%).).
 		parts.append(
-			tr("{label}: {used} of {total} used ({percent}).").format(
+			_("{label}: {used} of {total} used ({percent}).").format(
 				label=_gpuLabel(index, item.name),
 				used=formatSize(item.memoryUsedBytes, sizeStyle),
 				total=formatSize(item.memoryTotalBytes, sizeStyle),
@@ -337,5 +337,5 @@ def formatGpuMemoryReport(items: Sequence[GpuTelemetry], sizeStyle: str | None =
 		)
 	if not parts:
 		# Translators: Reported when no GPU memory (VRAM) data is available.
-		return tr("No GPU memory information available.")
+		return _("No GPU memory information available.")
 	return " ".join(parts)

@@ -209,22 +209,24 @@ def _loadUserTheme(themeId: str, directory: str) -> SoundTheme:
 	name = themeId
 	fallback: str | None = LEGACY_THEME
 	manifestPath = os.path.join(directory, "theme.json")
-	if os.path.isfile(manifestPath):
-		try:
-			with open(manifestPath, encoding="utf-8") as f:
-				data = json.load(f)
-			if isinstance(data, dict):
-				manifestName = data.get("name")
-				if isinstance(manifestName, str) and manifestName.strip():
-					name = manifestName.strip()
-				if "fallback" in data:
-					manifestFallback = data["fallback"]
-					if manifestFallback is None or isinstance(manifestFallback, str):
-						fallback = manifestFallback
-		except Exception:  # noqa: BLE001
-			from logHandler import log
+	try:
+		with open(manifestPath, encoding="utf-8") as f:
+			data = json.load(f)
+		if isinstance(data, dict):
+			manifestName = data.get("name")
+			if isinstance(manifestName, str) and manifestName.strip():
+				name = manifestName.strip()
+			if "fallback" in data:
+				manifestFallback = data["fallback"]
+				if manifestFallback is None or isinstance(manifestFallback, str):
+					fallback = manifestFallback
+	except FileNotFoundError:
+		# A theme needs no manifest.
+		pass
+	except Exception:  # noqa: BLE001
+		from logHandler import log
 
-			log.debugWarning(f"Could not read sound theme manifest {manifestPath!r}", exc_info=True)
+		log.debugWarning(f"Could not read sound theme manifest {manifestPath!r}", exc_info=True)
 	return SoundTheme(id=themeId, name=name, directory=directory, fallback=fallback, builtIn=False)
 
 
@@ -249,16 +251,15 @@ def availableThemes() -> list[SoundTheme]:
 		),
 	]
 	builtInIds = {theme.id for theme in themes}
-	userDir = userThemesDir()
-	if os.path.isdir(userDir):
-		try:
-			entries = sorted(os.scandir(userDir), key=lambda e: e.name.casefold())
-		except OSError:
-			entries = []
-		for entry in entries:
-			if entry.name.startswith(".") or entry.name in builtInIds or not entry.is_dir():
-				continue
-			themes.append(_loadUserTheme(entry.name, entry.path))
+	try:
+		entries = sorted(os.scandir(userThemesDir()), key=lambda e: e.name.casefold())
+	except OSError:
+		# Most users have added no theme.
+		return themes
+	for entry in entries:
+		if entry.name.startswith(".") or entry.name in builtInIds or not entry.is_dir():
+			continue
+		themes.append(_loadUserTheme(entry.name, entry.path))
 	return themes
 
 
@@ -267,8 +268,6 @@ def findWaveInDirectory(directory: str, fileName: str) -> str | None:
 	exact = os.path.join(directory, fileName)
 	if os.path.isfile(exact):
 		return exact
-	if not os.path.isdir(directory):
-		return None
 	target = fileName.casefold()
 	try:
 		for entry in os.scandir(directory):
@@ -284,10 +283,9 @@ def activeThemeId() -> str:
 	with contextlib.suppress(ImportError, KeyError, AttributeError, TypeError):
 		import config
 
-		if config.conf is not None:
-			theme = config.conf["soundThemes"]["theme"]
-			if isinstance(theme, str) and theme:
-				return theme
+		theme = config.conf["soundThemes"]["theme"]
+		if isinstance(theme, str) and theme:
+			return theme
 	return DEFAULT_THEME
 
 
@@ -296,12 +294,9 @@ def soundOverride(soundId: str) -> str:
 	with contextlib.suppress(ImportError, KeyError, AttributeError, TypeError):
 		import config
 
-		if config.conf is not None:
-			sounds = config.conf["soundThemes"]["sounds"]
-			if soundId in sounds:
-				value = sounds[soundId]
-				if isinstance(value, str) and value:
-					return value
+		value = config.conf["soundThemes"]["sounds"][soundId]
+		if isinstance(value, str) and value:
+			return value
 	return OVERRIDE_THEME
 
 

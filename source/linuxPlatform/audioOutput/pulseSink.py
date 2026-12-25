@@ -157,7 +157,7 @@ class _Silencers:
 
 
 def _findLibpulse() -> str:
-	path = installSettings.get(LIBRARY_VARIABLE) or os.environ.get(LIBRARY_VARIABLE)
+	path = installSettings.get(LIBRARY_VARIABLE)
 	if path and os.path.exists(path):
 		return path
 	if "LINDA_PULSEAUDIO_BIN" in os.environ:

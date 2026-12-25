@@ -1511,7 +1511,7 @@ class KernelKeySource:
 			log.exception("Following the keyboard layout")
 
 	def _onXEvent(self, event) -> None:
-		if event.type == self._xkbEvent and getattr(event, "detail", None) == XKB_STATE_NOTIFY:
+		if event.type == self._xkbEvent and event.detail == XKB_STATE_NOTIFY:
 			_time, _device, _mods, _base, _latched, _locked, _group, baseGroup, latchedGroup, lockedGroup = (
 				_STATE_NOTIFY.unpack_from(event.data)
 			)
@@ -1519,7 +1519,7 @@ class KernelKeySource:
 			tables = self._tables
 			if tables is not None and group != tables.group:
 				self._useTables(_tables(tables.keymap, tables.names, group))
-		elif event.type == self._xkbEvent and getattr(event, "detail", None) == XKB_CONTROLS_NOTIFY:
+		elif event.type == self._xkbEvent and event.detail == XKB_CONTROLS_NOTIFY:
 			self._readRepeat()
 		elif event.type == X.MappingNotify:
 			self._events.refresh_keyboard_mapping(event)

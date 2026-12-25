@@ -162,34 +162,18 @@ def _state(state: State) -> str:
 
 def _localRole(obj) -> Role | None:
 	"""obj's role from local state only, without calling into the application."""
-	d = obj.__dict__
-	if "_cachedRole" in d:
-		return d["_cachedRole"]
-	cache = d.get("_propertyCache")
-	if isinstance(cache, dict) and "role" in cache:
-		return cache["role"]
-	if not hasattr(obj, "atspiRole"):
-		return getattr(obj, "role", None)
-	return None
+	return getattr(obj, "_cachedRole", None)
 
 
 def _localParent(obj, busName: str, focusAncestors: list | None = None, focusObj=None):
-	"""obj's parent from local caches (container, cached parent, or focus ancestry) on busName."""
-	d = obj.__dict__
-	parent = d.get("container")
-	if parent is None:
-		cache = d.get("_propertyCache")
-		if isinstance(cache, dict):
-			parent = cache.get("parent")
+	"""obj's parent from its cached container or the focus ancestry, on busName."""
+	parent = obj.__dict__.get("container")
 	if parent is None and focusAncestors is not None:
-		node = getattr(obj, "node", None)
-		if focusObj is not None and (
-			obj is focusObj or (node is not None and getattr(focusObj, "node", None) == node)
-		):
+		if getattr(focusObj, "node", None) == obj.node:
 			parent = focusAncestors[-1] if focusAncestors else None
-		elif node is not None:
+		else:
 			for i in range(len(focusAncestors) - 1, -1, -1):
-				if getattr(focusAncestors[i], "node", None) == node:
+				if getattr(focusAncestors[i], "node", None) == obj.node:
 					parent = focusAncestors[i - 1] if i > 0 else None
 					break
 	if parent is None:

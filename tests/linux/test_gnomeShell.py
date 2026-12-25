@@ -43,6 +43,7 @@ def makeObj(cls, role, name="", states=(), parent=None, node=None):
 	obj.parent = parent
 	obj.node = node
 	obj.atspiName = name
+	obj.atspiRole = obj.atspiParentRole = ""
 	return obj
 
 

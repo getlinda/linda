@@ -786,7 +786,7 @@ def test_simpleReviewSkipsCyclesAndLongRunsOfLayoutObjects(tmp_path: Path):
 			presType_content = AtSpi.presType_content
 			presType_layout = AtSpi.presType_layout
 			_findSimpleNext = AtSpi._findSimpleNext
-			parent = next = previous = firstChild = lastChild = None
+			parent = next = previous = firstChild = lastChild = _ownTextObject = None
 
 			def __init__(self, path, presentation=AtSpi.presType_layout):
 				self.node = Node(":1.2", path, None)

@@ -319,6 +319,48 @@ class TestTables:
 		step(tables, "Control_L+Alt_L+Right", "Points column 2 7")
 
 
+@pytest.fixture(scope="class")
+def objects(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Session]:
+	yield from _openPage(tmp_path_factory, "featureObjects.html", "heading level 1 Objects")
+
+
+class TestObjectNavigation:
+	#: What moving by object says from the page's start to its end: a block's text, though Firefox gives
+	#: it no object of its own, then the links and controls inside the block.
+	OBJECTS = (
+		"Objects heading level 1",
+		"A plain paragraph",
+		"Second heading heading level 2",
+		"Before a link after",
+		"a link link",
+		"return value",
+		"Text in a division",
+		"and a paragraph in it",
+		"Quantity",
+		"Add button",
+	)
+
+	def move(self, session: Session, chord: str) -> list[str]:
+		mark = step(session, chord, "…")
+		return session.desktop.spokenSince(mark)
+
+	def test_nextReachesTheTextOfParagraphs(self, objects: Session):
+		stepSaying(objects, "Control_L+Home", "heading level 1 Objects")
+		assert self.move(objects, "Insert+KP_Subtract")[-1] == self.OBJECTS[0]
+		said = [self.move(objects, "Insert+KP_Right") for _ in self.OBJECTS]
+		assert said == [[text] for text in (*self.OBJECTS[1:], "No next")]
+
+	def test_previousComesBackTheSameWay(self, objects: Session):
+		said = [self.move(objects, "Insert+KP_Left") for _ in self.OBJECTS]
+		assert said == [[text] for text in (*self.OBJECTS[-2::-1], "No previous")]
+
+	def test_flattenedViewGoesTheSameWay(self, objects: Session):
+		said = [self.move(objects, "Insert+KP_Next") for _ in self.OBJECTS[1:]]
+		assert said == [[text] for text in self.OBJECTS[1:]]
+		said = [self.move(objects, "Insert+KP_Prior") for _ in self.OBJECTS[1:]]
+		assert said == [[text] for text in self.OBJECTS[-2::-1]]
+
+
 def languagesOf(session: Session, mark: int, text: str) -> list[str | None]:
 	"""The languages speech was switched to before text, in the speak records after mark that hold it."""
 	found = []

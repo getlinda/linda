@@ -340,6 +340,7 @@ linuxPlatform/bootstrap.py
 linuxPlatform/branding.py
 linuxPlatform/brlapiClient.py
 linuxPlatform/clipboard.py
+linuxPlatform/clockFormat.py
 linuxPlatform/controlSocket.py
 linuxPlatform/controllerInterrupt.py
 linuxPlatform/controllerSettings.py

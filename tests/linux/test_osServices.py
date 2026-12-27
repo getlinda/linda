@@ -987,17 +987,14 @@ MATE_AT_VISUAL_SCHEMA = """\
 """
 
 
-def gsettingsEnv(tmpPath: Path, withMateSchema: bool = True) -> dict[str, str]:
-	"""A GSettings of the test's own, kept in a key file under tmpPath, whose only schema is a stand-in
-	for MATE's, or none."""
+def gsettingsEnv(tmpPath: Path, schema: str = MATE_AT_VISUAL_SCHEMA) -> dict[str, str]:
+	"""A GSettings of the test's own, kept in a key file under tmpPath, whose only schemas are the
+	stand-ins given."""
 	data = tmpPath / "xdgData"
 	schemas = data / "glib-2.0" / "schemas"
 	schemas.mkdir(parents=True)
-	if withMateSchema:
-		(schemas / "org.mate.applications-at-visual.gschema.xml").write_text(
-			MATE_AT_VISUAL_SCHEMA, encoding="utf-8"
-		)
-		subprocess.run(["glib-compile-schemas", str(schemas)], check=True)
+	(schemas / "test.gschema.xml").write_text(schema, encoding="utf-8")
+	subprocess.run(["glib-compile-schemas", str(schemas)], check=True)
 	return {
 		**xdgEnv(tmpPath),
 		"XDG_DATA_DIRS": str(data),
@@ -1083,6 +1080,214 @@ def test_registeringWithTheDesktopNamesLindaAndStartsItFromItsOwnEntry(tmp_path)
 	# Reset, not written over with the defaults, once unregistered, so a later change of default reaches
 	# the user; the last registration set them again.
 	assert "exec='linda'" in savedMateSettings(tmp_path) and "startup=false" in savedMateSettings(tmp_path)
+
+
+#: The settings that hold each desktop's choice of clock, as gsettings-desktop-schemas, cinnamon-desktop
+#: and mate-panel install them, with the other keys left out.
+CLOCK_SCHEMAS = """\
+<schemalist>
+  <enum id="clockFormat"><value nick="24h" value="0"/><value nick="12h" value="1"/></enum>
+  <schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
+    <key name="clock-format" enum="clockFormat"><default>'24h'</default></key>
+  </schema>
+  <schema id="org.cinnamon.desktop.interface" path="/org/cinnamon/desktop/interface/">
+    <key name="clock-use-24h" type="b"><default>true</default></key>
+  </schema>
+  <schema id="org.mate.panel" path="/org/mate/panel/general/">
+    <key name="object-id-list" type="as"><default>[]</default></key>
+  </schema>
+  <schema id="org.mate.panel.object">
+    <key name="applet-iid" type="s"><default>''</default></key>
+  </schema>
+  <enum id="mateFormat">
+    <value nick="12-hour" value="1"/><value nick="24-hour" value="2"/><value nick="custom" value="5"/>
+  </enum>
+  <schema id="org.mate.panel.applet.clock">
+    <key name="format" enum="mateFormat"><default>'24-hour'</default></key>
+  </schema>
+</schemalist>
+"""
+
+#: Plasma's widgets with a clock among them, as plasmashell writes them.
+PLASMA_WIDGETS = """\
+[ActionPlugins][0]
+RightButton;NoModifier=org.kde.contextmenu
+
+[Containments][2][Applets][3]
+immutability=1
+plugin=org.kde.plasma.kickoff
+
+[Containments][2][Applets][20]
+immutability=1
+plugin=org.kde.plasma.digitalclock
+
+[Containments][2][Applets][20][Configuration]
+popupHeight=400
+
+[Containments][2][Applets][20][Configuration][Appearance]
+fontWeight=400
+"""
+
+
+def test_timeFollowsTheDesktopsClock(tmp_path):
+	env = gsettingsEnv(tmp_path, CLOCK_SCHEMAS)
+	done = run(
+		tmp_path,
+		f"""
+		import datetime
+
+		import winKernel
+		from gi.repository import Gio
+		from linuxPlatform import xdg
+
+		when = datetime.datetime(2026, 11, 17, 17, 3, 9)
+		result = {{}}
+
+
+		def say(case, language="en_US"):
+			os.environ["LANG"] = f"{{language}}.UTF-8"
+			result[case] = winKernel.GetTimeFormatEx(None, winKernel.TIME_NOSECONDS, when, None)
+
+
+		def choose(schema, key, value, path=None):
+			settings = Gio.Settings.new_with_path(schema, path) if path else Gio.Settings.new(schema)
+			settings[key] = value
+
+
+		os.environ["XDG_CURRENT_DESKTOP"] = "ubuntu:GNOME"
+		say("GNOME default, American")
+		say("GNOME default, Arabic", "ar_IQ")
+		choose("org.gnome.desktop.interface", "clock-format", "24h")
+		say("GNOME 24")
+		result["GNOME 24, seconds"] = winKernel.GetTimeFormatEx(None, None, when, None)
+		result["GNOME 24, a locale by name"] = winKernel.GetTimeFormatEx(
+			"en-US", winKernel.TIME_NOSECONDS, when, None
+		)
+		say("GNOME 24, Arabic", "ar_IQ")
+		choose("org.gnome.desktop.interface", "clock-format", "12h")
+		say("GNOME 12", "pl_PL")
+		say("GNOME 12, Arabic", "ar_IQ")
+
+		os.environ["XDG_CURRENT_DESKTOP"] = "X-Cinnamon"
+		say("Cinnamon 24")
+		choose("org.cinnamon.desktop.interface", "clock-use-24h", False)
+		say("Cinnamon 12", "pl_PL")
+
+		os.environ["XDG_CURRENT_DESKTOP"] = "MATE"
+		say("MATE without a clock")
+		objects = "/org/mate/panel/objects/"
+		choose("org.mate.panel", "object-id-list", ["menu-bar", "clock"])
+		choose("org.mate.panel.object", "applet-iid", "ClockAppletFactory::ClockApplet", objects + "clock/")
+		say("MATE 24")
+		choose("org.mate.panel.applet.clock", "format", "12-hour", objects + "clock/prefs/")
+		say("MATE 12", "pl_PL")
+		choose("org.mate.panel.applet.clock", "format", "custom", objects + "clock/prefs/")
+		say("MATE custom")
+
+		os.environ["XDG_CURRENT_DESKTOP"] = "KDE"
+		say("Plasma without widgets")
+		for case, line in (("locale", ""), ("24", "use24hFormat=2"), ("12", "use24hFormat=0")):
+			path = os.path.join(xdg.configHome(), "plasma-org.kde.plasma.desktop-appletsrc")
+			with open(path, "w", encoding="utf-8") as f:
+				f.write({PLASMA_WIDGETS!r} + line)
+			say(f"Plasma {{case}}")
+			say(f"Plasma {{case}}, Polish", "pl_PL")
+
+		os.environ["XDG_CURRENT_DESKTOP"] = "sway"
+		say("another desktop")
+		""",
+		env=NO_LOCALE | env,
+	)
+	done.assertClean()
+	assert done.value == {
+		"GNOME default, American": "5:03 PM",
+		"GNOME default, Arabic": "١٧:٠٣",
+		"GNOME 24": "17:03",
+		"GNOME 24, seconds": "17:03:09",
+		"GNOME 24, a locale by name": "5:03 PM",
+		"GNOME 24, Arabic": "١٧:٠٣",
+		"GNOME 12": "5:03 PM",
+		"GNOME 12, Arabic": "٥:٠٣ م",
+		"Cinnamon 24": "17:03",
+		"Cinnamon 12": "5:03 PM",
+		"MATE without a clock": "5:03 PM",
+		"MATE 24": "17:03",
+		"MATE 12": "5:03 PM",
+		"MATE custom": "5:03 PM",
+		"Plasma without widgets": "5:03 PM",
+		"Plasma locale": "5:03 PM",
+		"Plasma locale, Polish": "17:03",
+		"Plasma 24": "17:03",
+		"Plasma 24, Polish": "17:03",
+		"Plasma 12": "5:03 PM",
+		"Plasma 12, Polish": "5:03 PM",
+		"another desktop": "5:03 PM",
+	}
+
+
+def test_timeFollowsXfcesPanelClock(tmp_path):
+	done = run(
+		tmp_path,
+		f"""
+		import datetime
+		import json
+		import subprocess
+		import sys
+
+		import winKernel
+
+		when = datetime.datetime(2026, 11, 17, 17, 3, 9)
+		result = {{}}
+
+
+		def say(case, language="en_US"):
+			os.environ["LANG"] = f"{{language}}.UTF-8"
+			result[case] = winKernel.GetTimeFormatEx(None, winKernel.TIME_NOSECONDS, when, None)
+
+
+		say("no settings service")
+		with subprocess.Popen(
+			[sys.executable, {str(harness.HERE / "fixtures" / "xfconf.py")!r}],
+			stdin=subprocess.PIPE,
+			stdout=subprocess.PIPE,
+			text=True,
+		) as xfconf:
+			assert xfconf.stdout.readline() == "ready\\n"
+
+			def choose(settings):
+				xfconf.stdin.write(json.dumps(settings) + "\\n")
+				xfconf.stdin.flush()
+				assert xfconf.stdout.readline() == "ok\\n"
+
+			choose({{"/plugins/plugin-1": "whiskermenu"}})
+			say("no clock")
+			clock = {{"/plugins/plugin-1": "whiskermenu", "/plugins/plugin-12": "clock"}}
+			choose(clock)
+			say("never chosen")
+			for chosen in ("%-H:%M", "%T", "%d %b, %_H:%M", "%A"):
+				choose(clock | {{"/plugins/plugin-12/digital-time-format": chosen}})
+				say(chosen)
+			for chosen in ("%I:%M %p", "%-l:%M:%S %P"):
+				choose(clock | {{"/plugins/plugin-12/digital-time-format": chosen}})
+				say(chosen, "pl_PL")
+			choose(clock | {{"/plugins/plugin-12/mode": 0}})
+			say("analogue")
+		""",
+		env=NO_LOCALE | {"XDG_CURRENT_DESKTOP": "XFCE"},
+	)
+	done.assertClean()
+	assert done.value == {
+		"no settings service": "5:03 PM",
+		"no clock": "5:03 PM",
+		"never chosen": "17:03",
+		"%-H:%M": "17:03",
+		"%T": "17:03",
+		"%d %b, %_H:%M": "17:03",
+		"%A": "5:03 PM",
+		"%I:%M %p": "5:03 PM",
+		"%-l:%M:%S %P": "5:03 PM",
+		"analogue": "5:03 PM",
+	}
 
 
 def test_desktopEntryExecQuotesAsTheSpecificationSays(tmp_path):

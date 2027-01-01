@@ -181,6 +181,12 @@ _desktopNode: Node | None = None
 #: The top-level activated last, and whether it has deactivated since.
 _foreground: Node | None = None
 _foregroundActive = False
+#: In a Wayland session, the window that was active when the foreground was activated and has not said
+#: since that it is no longer: the foreground again, should the window activated after it deactivate.
+_overtaken: Node | None = None
+#: The objects that said they had the focus before their window, the foreground, deactivated in the same
+#: batch of events, by key: that focus went with the window.
+_focusLeft: set[tuple[str, str]] = set()
 #: True once _focusDesktop explicitly gave focus to the desktop after confirming no window is active,
 #: so doPreGainFocus does not immediately re-scan every application on the bus.
 _desktopForeground = False
@@ -652,11 +658,49 @@ def _isSwitcher(window: Node) -> bool:
 
 
 def _setForeground(window: Node | None, active: bool = True) -> None:
-	global _foreground, _foregroundActive, _desktopForeground, _inaccessibleForeground
+	global _foreground, _foregroundActive, _desktopForeground, _inaccessibleForeground, _overtaken
 	_foreground = window
+	_overtaken = None
 	_foregroundActive = active and window is not None
 	_desktopForeground = False
 	_inaccessibleForeground = None
+
+
+def _overtakenBy(window: Node) -> Node | None:
+	"""The window to go back to should window, about to become the foreground, deactivate: the one it takes
+	that from, if that one has not said it is no longer active.
+
+	KWin gives the keyboard back to the window being left as its switcher closes, and only then to the
+	window chosen. What the first says of those few milliseconds can arrive after the second has said it
+	is active, as Chromium's and Electron's does."""
+	if not _waylandRules:
+		return None
+	if window == _foreground:
+		return _overtaken
+	if _foreground is None or not _foregroundActive or _isSwitcher(_foreground):
+		return None
+	return _foreground
+
+
+def _stillActive(window: Node | None) -> bool:
+	if window is None:
+		return False
+	_clientModule.forgetCached(window)
+	try:
+		return "active" in client().states(window)
+	except NodeGone:
+		return False
+
+
+def _isGone(window: Node) -> bool:
+	"""Whether window's application no longer knows it. One that does not answer may still."""
+	_clientModule.forgetCached(window)
+	try:
+		return "defunct" in client().states(window)
+	except AppHung:
+		return False
+	except NodeGone:
+		return True
 
 
 def isDesktopForeground() -> bool:
@@ -899,9 +943,15 @@ def _ownsActiveWindow(node: Node) -> bool:
 	if top is None:
 		return False
 	states = client().states(top)
+	if _waylandRules and "active" in states:
+		# KWin destroys its switcher's window as it closes, and nothing says that it is no longer active:
+		# taken at the word libatspi keeps of it, it would be the foreground until another window is.
+		_clientModule.forgetCached(top)
+		states = client().states(top)
 	sameWaylandAppShowing = (
 		_waylandRules
 		and node != top
+		and node.key not in _focusLeft
 		and _foreground is not None
 		and _foreground.busName == node.busName
 		and "showing" in states
@@ -1414,6 +1464,7 @@ def terminate() -> None:
 	_javaSelectedMenus.clear()
 	_blurred.clear()
 	_rescansExtended = False
+	_focusLeft.clear()
 	_setForeground(None)
 	_settleStartedAt = None
 	_desktopNode = None
@@ -1491,8 +1542,12 @@ def _isBlur(event) -> bool:
 	return event[0] == "object:state-changed:focused" and not event[2]
 
 
-def _trackWindow(event) -> None:
-	global _switcherSeen
+def _trackWindow(event) -> Node | None:
+	"""Follow a window event with the foreground.
+
+	:return: The window the foreground went back to, as the one activated after it deactivated.
+	"""
+	global _switcherSeen, _overtaken
 	from linuxPlatform.wine import arbitrator as wineArbitrator
 
 	eventType, source = event[0], event[1]
@@ -1500,27 +1555,44 @@ def _trackWindow(event) -> None:
 		# Older marco never activates its popup. It names each choice in the popup's status bar.
 		if _applicationName(source.busName) in _STATUS_BAR_POPUP_APPLICATIONS:
 			_switcherSeen = True
-		return
+		return None
 	if wineArbitrator.shouldSuppressAtspiNode(source):
 		if eventType == "window:deactivate" and source == _foreground:
 			_setForeground(None)
-		return
+		return None
 	log.debug(f"AT-SPI: {eventType} on {source}")
 	if eventType == "window:activate":
 		if _isSwitcher(source):
+			if _waylandRules and _isGone(source):
+				# KWin's closes within a tenth of a second of a quick Alt+Tab. The window chosen may have been
+				# found active already, and is not to lose the foreground to what came before it.
+				return None
 			_switcherSeen = True
 		else:
 			wineArbitrator.onAtspiNativeWindowActivated(processIDOf(source))
 			_noteSwitchEnd(source)
+		overtaken = _overtakenBy(source)
 		_setForeground(source)
+		_overtaken = overtaken
 		_rescans.clear()
+		return None
+	if source == _overtaken:
+		_overtaken = None
 	elif source == _foreground:
+		returned = _overtaken
+		if _stillActive(returned):
+			log.debug(f"AT-SPI: {returned} was activated before it and is the foreground again")
+			wineArbitrator.onAtspiNativeWindowActivated(processIDOf(returned))
+			_setForeground(returned)
+			_rescans.clear()
+			return returned
 		# GTK can deactivate the same window twice. Keep the original window through the popup's
 		# own deactivation too.
 		if _foregroundActive and not _isSwitcher(source):
 			_noteSwitchStart(source)
 		_setForeground(source, active=False)
 		wineArbitrator.onAtspiNativeWindowDeactivated(processIDOf(source))
+	return None
 
 
 def _noteSwitchStart(window: Node) -> None:
@@ -3164,6 +3236,7 @@ def pumpAll() -> None:
 	# unblurred focus event so flushFocus probes newest-to-oldest once instead of checking every stale
 	# intermediate node; text-changed events still flush early so typedChars sees the right focus.
 	lastFocusIndex = -1
+	_focusLeft.clear()
 	for index, event in enumerate(kept):
 		# A switcher's choice can arrive between deactivation and reactivation in one batch.
 		if event[0] in WINDOW_ACTIVATION_EVENTS or (
@@ -3172,8 +3245,17 @@ def pumpAll() -> None:
 			and not _waylandRules
 			and event[0] == "object:property-change:accessible-name"
 		):
-			_trackWindow(event)
+			wasForeground = event[1] == _foreground
+			returned = _trackWindow(event)
+			if returned is not None:
+				# Its own events may have come in an earlier batch, before the other window's took the focus.
+				focusEvents.append(("window:activate", returned, 0, 0, None))
+			if event[0] == "window:deactivate" and wasForeground:
+				_focusLeft.update(
+					earlier[1].key for earlier in focusEvents if earlier[1].busName == event[1].busName
+				)
 		if (_isFocusEvent(event) or index in menuSelections) and index not in blurredAfter:
+			_focusLeft.discard(event[1].key)
 			lastFocusIndex = index
 			if windowsChanged:
 				focusEvents.append(event)

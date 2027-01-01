@@ -1222,3 +1222,150 @@ def test_waylandPopupBubbleKeepsSameAppFocus(tmp_path: Path, session: str) -> No
 		"otherApp": {"queued": [], "fgActive": False},
 		"activationOnly": {"queued": [], "fgActive": False},
 	}, done.value
+
+
+#: A switch from one program's window to another's as KWin makes it: as its switcher closes it gives the
+#: keyboard back to the window being left, and then to the one chosen. The batches are what the two
+#: programs say, in the orders they were seen to arrive; each result is what was queued, whether the
+#: foreground is active, and its path.
+SWITCH_BOUNCE = (
+	FRAME_AND_FIELD
+	+ """
+	handler._waylandRules = WAYLAND
+	BUS2 = ":1.43"
+	application2 = Node(BUS2, ROOT_PATH, None)
+	chosen = Node(BUS2, "/chosen", None)
+	chosenField = Node(BUS2, "/chosen/field", None)
+	parents[chosen.key] = application2
+	parents[chosenField.key] = chosen
+	atspiClient._client.applications = lambda: [application, application2]
+	atspiClient._client.children = lambda n: {application: [frame], application2: [chosen]}.get(n, [])
+	atspiClient._client.matchesWithState = lambda n, state, count: [chosenField] if n == chosen else []
+
+
+	def queueEvent(name, obj):
+		queued.append((name, obj.node.path))
+		eventHandler.lastQueuedFocusObject = obj
+
+
+	eventHandler.queueEvent = queueEvent
+	ACTIVATED = [("window:activate", chosen, 0, 0, None), ("object:state-changed:focused", chosenField, 1, 0, None)]
+	BOUNCE = [("window:activate", frame, 0, 0, None), ("object:state-changed:focused", field, 1, 0, None)]
+	LEFT = [("window:deactivate", frame, 0, 0, None)]
+
+
+	def switch(*batches, chosenActive=True):
+		handler._rescans.clear()
+		# As NVDA has it once the switch has begun: the window left said so as Alt+Tab was pressed.
+		handler._setForeground(frame, active=False)
+		eventHandler.lastQueuedFocusObject = types.SimpleNamespace(node=field)
+		states[field.key] = states[chosenField.key] = {"focused"}
+		states[chosen.key] = {"showing", "active"} if chosenActive else {"showing"}
+		queued.clear()
+		for batch in batches:
+			# What a program says of its window is so by the time it is read.
+			states[frame.key] = {"showing", "active"} if batch[-1:] == BOUNCE[-1:] else {"showing"}
+			with handler._queueLock:
+				handler._queue.extend(batch)
+			handler.pumpAll()
+		return [list(queued), handler._foregroundActive, handler._foreground.path, bool(handler._rescans)]
+
+
+	result = {
+		"in order": switch(BOUNCE + LEFT + ACTIVATED),
+		"bounce last": switch(ACTIVATED + BOUNCE + LEFT),
+		"bounce in a later batch": switch(ACTIVATED, BOUNCE + LEFT),
+		"bounce over two batches": switch(ACTIVATED, BOUNCE, LEFT),
+		"chosen says it twice": switch(ACTIVATED + BOUNCE + ACTIVATED[:1] + LEFT),
+		"chosen gone since": switch(ACTIVATED + BOUNCE + LEFT, chosenActive=False),
+		"chosen says nothing": switch(BOUNCE + LEFT),
+	}
+"""
+)
+
+
+def test_switchGoesToTheWindowChosenWhateverTheOneLeftSaysLast(tmp_path: Path) -> None:
+	"""In a Wayland session the window chosen keeps the focus when the one left says last that it was
+	active for a moment, in one batch or several; and when nothing on the bus was chosen, the one left
+	does not take the focus back with what it said before it deactivated, so that NVDA looks for the
+	active window."""
+	code = SWITCH_BOUNCE.replace("WAYLAND", "True")
+	done = harness.runChild(tmp_path, code, prepare="config", timeout=120)
+	done.assertClean()
+	toChosen = [[["gainFocus", "/chosen/field"]], True, "/chosen", False]
+	assert done.value == {
+		"in order": toChosen,
+		"bounce last": toChosen,
+		"bounce in a later batch": toChosen,
+		"bounce over two batches": [
+			[["gainFocus", "/chosen/field"], ["gainFocus", "/frame/field"], ["gainFocus", "/chosen/field"]],
+			True,
+			"/chosen",
+			False,
+		],
+		"chosen says it twice": toChosen,
+		"chosen gone since": [[], False, "/frame", True],
+		"chosen says nothing": [[], False, "/frame", True],
+	}, done.value
+
+
+#: KWin's switcher destroyed before its events are handled, as after a quick Alt+Tab: libatspi still has
+#: its window as active, and its program no longer knows it. The window left has said it is not active, and
+#: the one chosen offers nothing through AT-SPI.
+SWITCHER_GONE = (
+	FRAME_AND_FIELD
+	+ """
+	handler._waylandRules = True
+	SWITCHER_BUS = ":1.43"
+	kwin = Node(SWITCHER_BUS, ROOT_PATH, None)
+	switcher = Node(SWITCHER_BUS, "/switcher", None)
+	item = Node(SWITCHER_BUS, "/switcher/item", None)
+	parents[switcher.key] = kwin
+	parents[item.key] = switcher
+	states[switcher.key] = {"active", "showing"}
+	states[frame.key] = {"showing"}
+	handler._applicationNames[SWITCHER_BUS] = "kwin"
+	atspiClient.forgetCached = lambda n: n.busName == SWITCHER_BUS and states.update({n.key: {"defunct"}})
+
+
+	def gone(window, state, count):
+		raise atspiClient.NodeGone(window.path)
+
+
+	atspiClient._client.matchesWithState = gone
+	eventHandler.lastQueuedFocusObject = types.SimpleNamespace(node=field)
+	handler._setForeground(frame, active=False)
+	handler._rescans[:] = [float("inf")]
+	handler._processFocus(("object:state-changed:focused", item, 1, 0, None))
+	handler._processFocus(("window:activate", switcher, 0, 0, None))
+	result = {"foreground": handler._foreground.path, "stillLooking": bool(handler._rescans), "queued": list(queued)}
+
+	# The window chosen is found active just before the switcher's own activation, late, is handled.
+	chosenApplication = Node(":1.44", ROOT_PATH, None)
+	chosen = Node(":1.44", "/chosen", None)
+	parents[chosen.key] = chosenApplication
+	states[chosen.key] = {"active", "focused", "showing"}
+	states[switcher.key] = {"active", "showing"}
+	atspiClient._client.applications = lambda: [chosenApplication]
+	atspiClient._client.children = lambda n: [chosen]
+	handler._rescans[:] = [0.0]
+	with handler._queueLock:
+		handler._queue.append(("window:activate", switcher, 0, 0, None))
+	handler.pumpAll()
+	result["chosen"] = [handler._foreground.path, handler._foregroundActive, queued]
+"""
+)
+
+
+def test_switcherGoneIsNotTheForeground(tmp_path: Path) -> None:
+	"""The window of a switcher that has closed does not become the foreground on what libatspi remembers
+	of it, which would end the look for the window that is active, nor on its own activation handled late,
+	which would take the foreground from the window chosen."""
+	done = harness.runChild(tmp_path, SWITCHER_GONE, prepare="config", timeout=120)
+	done.assertClean()
+	assert done.value == {
+		"foreground": "/frame",
+		"stillLooking": True,
+		"queued": [],
+		"chosen": ["/chosen", True, [["gainFocus", "/chosen"]]],
+	}, done.value

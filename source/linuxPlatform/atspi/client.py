@@ -314,6 +314,13 @@ def _bufferRole(node: Node) -> Atspi.Role:
 		return Atspi.Role.INVALID
 
 
+def forgetCached(node: Node) -> None:
+	"""Have node's application asked the next time something is asked of node, and not libatspi's cache,
+	which answers for an accessible that is gone as it was when last heard of."""
+	if node.ref is not None:
+		Atspi.Accessible.clear_cache_single(node.ref)
+
+
 def heardFrom(busName: str) -> None:
 	"""An event came from busName, so it answers again unless we are inside a synchronous call
 	(re-entrant signal dispatch) or busName already timed out consecutively despite signals."""

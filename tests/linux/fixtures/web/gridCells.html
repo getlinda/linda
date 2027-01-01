@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Cells fixture</title></head>
+<!-- Cells around what takes the focus, in an application, which has no browse mode: two named as the link in
+them, one that holds more than its button, one that is selected, and one under a column header. The right
+arrow goes from each to the next. -->
+<body role="application">
+<div role="grid" aria-label="Games"><div role="row">
+	<div role="gridcell"><div role="link" tabindex="-1">Alpha</div></div>
+	<div role="gridcell"><div role="link" tabindex="-1">Bravo</div></div>
+	<div role="gridcell">Charlie <div role="button" tabindex="-1">Edit</div></div>
+	<div role="gridcell" aria-selected="true"><div role="link" tabindex="-1">Delta</div></div>
+</div></div>
+<div role="grid" aria-label="Scores">
+	<div role="row"><div role="columnheader">Winner</div></div>
+	<div role="row"><div role="gridcell"><div role="link" tabindex="-1">Echo</div></div></div>
+</div>
+<script>
+const stops = document.querySelectorAll("[tabindex]");
+let at = 0;
+document.addEventListener("keydown", event => {
+	if (event.key != "ArrowRight") return;
+	event.preventDefault();
+	stops[++at].focus();
+});
+addEventListener("load", () => setTimeout(() => stops[0].focus(), 500));
+</script></body></html>

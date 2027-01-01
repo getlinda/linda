@@ -2180,6 +2180,23 @@ class TableCell(AtSpi):
 		except NodeGone:
 			return ""
 
+	def _get_isPresentableFocusAncestor(self) -> bool:
+		if self.toolkit in (GECKO, CHROMIUM):
+			# A browser names a cell of an ARIA grid by its contents, so that a game in Steam's library was
+			# said twice, as the cell and as the link in it. Such a cell is said only for more than its place.
+			focus = api.getFocusObject()
+			if (
+				isinstance(focus, AtSpi)
+				and (words := self.name.split())
+				and words == (focus.name or "").split()
+				and State.SELECTED not in self.states
+				and not self.roleText
+				and not self.description
+				and not self.columnHeaderText
+			):
+				return False
+		return super().isPresentableFocusAncestor
+
 
 class SpreadsheetCell(AtSpi):
 	"""A cell of a spreadsheet document such as LibreOffice Calc: speaks the active cell's

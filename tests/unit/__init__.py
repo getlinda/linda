@@ -94,6 +94,9 @@ speech.initialize()
 import braille
 import braille.display
 import braille.extensions
+import brailleTables
+
+brailleTables.initialize()
 
 # Disable auto detection of braille displays when unit testing.
 config.conf["braille"]["display"] = "noBraille"

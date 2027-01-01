@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Library fixture</title></head>
+<!-- A grid in an application, which has no browse mode, with rows and cells that are only roles around what
+takes the focus, as Steam makes its library's, and arrow keys of its own. -->
+<body role="application"><div role="grid" aria-label="All games" aria-rowcount="2" id="grid"></div>
+<script>
+const games = [["Alpha", "Bravo", "Charlie"], ["Delta", "Echo", "Foxtrot"]];
+let row = 0, column = 0;
+grid.innerHTML = games.map((names, r) => `<div role="row" aria-rowindex="${r + 1}" style="display:contents">` +
+	names.map(name => `<div role="gridcell" style="display:contents">` +
+		`<div role="link" tabindex="-1" aria-label="${name}">${name}</div></div>`).join("") + "</div>").join("");
+const move = () => grid.querySelectorAll("[role=link]")[row * 3 + column].focus();
+document.addEventListener("keydown", event => {
+	const by = {ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1]}[event.key];
+	if (!by) return;
+	event.preventDefault();
+	row = Math.max(0, Math.min(1, row + by[0]));
+	column = Math.max(0, Math.min(2, column + by[1]));
+	move();
+});
+addEventListener("load", () => setTimeout(move, 500));
+</script></body></html>

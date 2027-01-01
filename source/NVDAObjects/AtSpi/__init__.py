@@ -894,6 +894,10 @@ class AtSpi(NVDAObject):
 		if self.atspiRole == "file chooser" and self.role != Role.DIALOG:
 			# The chooser inside GTK's open and save dialogs, named "File Chooser Widget".
 			return False
+		if self.role == Role.TABLEROW and self.toolkit in (GECKO, CHROMIUM):
+			# As NVDA on Windows has it for IAccessible2. A browser names a row of an ARIA grid by all its
+			# cells, so that Steam's library said every game of a row before the one moved to.
+			return False
 		if self.toolkit == GTK3 and self.atspiRole in ("page tab", "page tab list"):
 			# A GTK notebook holds its pages inside its tabs, where a Windows tab control sits beside the
 			# page, so every move into a page would announce the notebook: Caja and Pluma keep one around

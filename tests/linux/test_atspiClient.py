@@ -1,11 +1,14 @@
-"""AT-SPI event filtering and lazy any_data decoding in Client.listen (issue 70).
+"""AT-SPI event filtering and lazy any_data decoding in Client.listen (issue 70), and where and when
+libatspi's proxies are let go of.
 
 Run under the rig:
 
 	nix develop . -c tests/linux/rig python3 -m pytest -q tests/linux/test_atspiClient.py
 """
 
+import gc
 import sys
+import threading
 import types
 
 import harness
@@ -272,3 +275,54 @@ def test_greeterActiveForOtherUser(monkeypatch: pytest.MonkeyPatch, tmp_path) ->
 		)
 	finally:
 		session.isGreeter.cache_clear()
+
+
+def _proxy() -> tuple[atspiClient.Atspi.Accessible, list[int]]:
+	"""One of libatspi's proxies, and the thread it is disposed of on, once it is."""
+	disposedOn: list[int] = []
+	proxy = atspiClient.Atspi.Accessible()
+	proxy.weak_ref(lambda: disposedOn.append(threading.get_ident()))
+	return proxy, disposedOn
+
+
+def test_proxyCollectedOnAnotherThreadIsLeftToTheMainThread() -> None:
+	"""A node in a cycle of objects, as an NVDAObject is, collected by a thread of NVDA's own: its proxy
+	keeps working for whoever else was given it, and is disposed of on the main thread."""
+	proxy, disposedOn = _proxy()
+	cycle = types.SimpleNamespace(node=atspiClient.Node(":1.5", "/gone", proxy))
+	cycle.itself = cycle
+	# Referred to only from the cycle, and by its address, as libatspi would give it out again.
+	address = id(proxy)
+	del proxy, cycle
+	collector = threading.Thread(target=gc.collect)
+	collector.start()
+	collector.join()
+	assert disposedOn == []
+	(waiting,) = [ref for ref in atspiClient._unreleased if id(ref) == address]
+	assert waiting.path is None
+	del waiting
+	atspiClient.releaseProxies()
+	assert disposedOn == [threading.get_ident()]
+
+
+def test_proxyGoneAsAnErrorIsRaisedLeavesTheErrorAlone() -> None:
+	"""libatspi calls the listener as it disposes of a proxy. With an error on its way up, as when one of
+	the siblings being gone through is gone, that call failed and took the error's place."""
+	heard: list[str] = []
+	# Kept for as long as the process, as libatspi keeps the callback.
+	listener = atspiClient.Client()
+	listener.listen(["object:state-changed"], lambda eventType, *_rest: heard.append(eventType))
+
+	def ask() -> None:
+		# The second is only the list's, which goes as the error leaves the loop.
+		for node in [atspiClient.Node(":1.5", f"/{i}", atspiClient.Atspi.Accessible()) for i in range(2)]:
+			raise atspiClient.NodeGone(node.path)
+
+	try:
+		with pytest.raises(atspiClient.NodeGone):
+			ask()
+		atspiClient.releaseProxies()
+		assert not atspiClient._unreleased
+		assert heard == []
+	finally:
+		listener.stopListening(["object:state-changed"])

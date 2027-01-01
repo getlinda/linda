@@ -1225,6 +1225,50 @@ def test_timeFollowsTheDesktopsClock(tmp_path):
 	}
 
 
+def test_slowXfconfDoesNotHoldUpTimeAnnouncements(tmp_path):
+	done = run(
+		tmp_path,
+		"""
+		import datetime
+		import threading
+		from unittest.mock import patch
+
+		import winKernel
+		from linuxPlatform import clockFormat
+
+		when = datetime.datetime(2026, 11, 17, 17, 3, 9)
+		os.environ["LANG"] = "en_US.UTF-8"
+		entered, release = threading.Event(), threading.Event()
+
+		def slow():
+			entered.set()
+			assert release.wait(3)
+			return True
+
+		def say():
+			return winKernel.GetTimeFormatEx(None, winKernel.TIME_NOSECONDS, when, None)
+
+		with patch.object(clockFormat, "_readXfce", side_effect=slow) as read:
+			try:
+				result = [say()]
+				assert entered.wait(1)
+				result.append(say())
+				read.assert_called_once()
+			finally:
+				release.set()
+			clockFormat._xfceWorker.join(2)
+		with patch.object(clockFormat, "_readXfce", return_value=False):
+			result.append(say())
+			clockFormat._xfceWorker.join(2)
+			result.append(say())
+			clockFormat._xfceWorker.join(2)
+		""",
+		env=NO_LOCALE | {"XDG_CURRENT_DESKTOP": "XFCE"},
+	)
+	done.assertClean()
+	assert done.value == ["5:03 PM", "5:03 PM", "17:03", "5:03 PM"]
+
+
 def test_timeFollowsXfcesPanelClock(tmp_path):
 	done = run(
 		tmp_path,
@@ -1235,6 +1279,7 @@ def test_timeFollowsXfcesPanelClock(tmp_path):
 		import sys
 
 		import winKernel
+		from linuxPlatform import clockFormat
 
 		when = datetime.datetime(2026, 11, 17, 17, 3, 9)
 		result = {{}}
@@ -1242,7 +1287,11 @@ def test_timeFollowsXfcesPanelClock(tmp_path):
 
 		def say(case, language="en_US"):
 			os.environ["LANG"] = f"{{language}}.UTF-8"
+			# Wait for the worker outside the announcement path to inspect the new setting.
+			winKernel.GetTimeFormatEx(None, winKernel.TIME_NOSECONDS, when, None)
+			clockFormat._xfceWorker.join(2)
 			result[case] = winKernel.GetTimeFormatEx(None, winKernel.TIME_NOSECONDS, when, None)
+			clockFormat._xfceWorker.join(2)
 
 
 		say("no settings service")

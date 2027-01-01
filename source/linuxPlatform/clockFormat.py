@@ -7,6 +7,7 @@ Linux the locale only has a usual clock, and each desktop keeps the user's choic
 import configparser
 import os
 import re
+import threading
 from collections.abc import Callable
 
 from logHandler import log
@@ -99,7 +100,7 @@ def _plasma() -> bool | None:
 	return None
 
 
-def _xfce() -> bool | None:
+def _readXfce() -> bool | None:
 	from gi.repository import Gio, GLib
 
 	try:
@@ -135,6 +136,28 @@ def _xfce() -> bool | None:
 	return None
 
 
+_xfceLock = threading.Lock()
+_xfceChoice: bool | None = None
+_xfceWorker: threading.Thread | None = None
+
+
+def _refreshXfce() -> None:
+	global _xfceChoice
+	choice = _readXfce()
+	with _xfceLock:
+		_xfceChoice = choice
+
+
+def _xfce() -> bool | None:
+	"""Use the last reply or the locale while a single worker refreshes the preference."""
+	global _xfceWorker
+	with _xfceLock:
+		if _xfceWorker is None or not _xfceWorker.is_alive():
+			_xfceWorker = threading.Thread(target=_refreshXfce, name="lindaXfceClock", daemon=True)
+			_xfceWorker.start()
+		return _xfceChoice
+
+
 #: How to read each desktop's choice, by the desktop's name in XDG_CURRENT_DESKTOP.
 _DESKTOPS: dict[str, Callable[[], bool | None]] = {
 	"Budgie": _gnome,
@@ -147,8 +170,8 @@ _DESKTOPS: dict[str, Callable[[], bool | None]] = {
 
 
 def is24Hour() -> bool | None:
-	"""Whether the running desktop's clock counts 24 hours, or None to go by the user's locale. Read anew
-	each time, as the user can change it at any time."""
+	"""Whether the running desktop's clock counts 24 hours, or None to go by the user's locale. Xfce's
+	preference is refreshed in the background."""
 	for desktop in xdg.currentDesktops():
 		if read := _DESKTOPS.get(desktop):
 			return read()

@@ -126,7 +126,11 @@ def _xfce() -> bool | None:
 			if plugins.get(f"{name}/mode", _XFCE_DIGITAL) != _XFCE_DIGITAL:
 				return None
 			# Xfce keeps no format until the user chooses one, and shows this one meanwhile, in any language.
-			hour = _HOUR_DIRECTIVE.search(plugins.get(f"{name}/digital-time-format", "%R"))
+			pattern = plugins.get(f"{name}/digital-time-format", "%R")
+			if not isinstance(pattern, str):
+				return None
+			# A doubled percent introduces a literal, including in "%%H".
+			hour = _HOUR_DIRECTIVE.search(pattern.replace("%%", " "))
 			return hour.group(1) in "HRTk" if hour else None
 	return None
 

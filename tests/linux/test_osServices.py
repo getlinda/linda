@@ -1267,9 +1267,11 @@ def test_timeFollowsXfcesPanelClock(tmp_path):
 			for chosen in ("%-H:%M", "%T", "%d %b, %_H:%M", "%A"):
 				choose(clock | {{"/plugins/plugin-12/digital-time-format": chosen}})
 				say(chosen)
-			for chosen in ("%I:%M %p", "%-l:%M:%S %P"):
+			for chosen in ("%I:%M %p", "%-l:%M:%S %P", "%%H %I:%M %p"):
 				choose(clock | {{"/plugins/plugin-12/digital-time-format": chosen}})
 				say(chosen, "pl_PL")
+			choose(clock | {{"/plugins/plugin-12/digital-time-format": 17}})
+			say("invalid")
 			choose(clock | {{"/plugins/plugin-12/mode": 0}})
 			say("analogue")
 		""",
@@ -1286,6 +1288,8 @@ def test_timeFollowsXfcesPanelClock(tmp_path):
 		"%A": "5:03 PM",
 		"%I:%M %p": "5:03 PM",
 		"%-l:%M:%S %P": "5:03 PM",
+		"%%H %I:%M %p": "5:03 PM",
+		"invalid": "5:03 PM",
 		"analogue": "5:03 PM",
 	}
 

@@ -46,6 +46,7 @@ extern "C" {
 #define WM_LINDA_VBUF_DESTROY (WM_APP + 109)
 #define WM_LINDA_VBUF_RESOLVE_OBJ (WM_APP + 110)
 #define WM_LINDA_DISCARD_UIA_LRES (WM_APP + 112)
+#define WM_LINDA_RUN_EVENTS (WM_APP + 113)
 
 #define LINDA_COPYDATA_MENU_EVENT 0x4C4D4E55u /* 'LMNU' */
 #define LINDA_COPYDATA_UIA_EVENT 0x4C554941u /* 'LUIA' */
@@ -417,6 +418,7 @@ bool text_uia_handle_op(
 /* events.c (F6) */
 void events_init(void);
 void events_shutdown(void);
+void events_run_queue(void);
 bool events_is_activatable_foreground_root(HWND hwnd);
 HWND events_resolve_effective_foreground(HWND hwnd);
 bool events_get_active_menu_snapshot(DWORD win_pid, bridge_snapshot_t *out_snap);

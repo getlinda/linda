@@ -618,24 +618,8 @@ void events_emit_focus_hwnd(HWND hwnd, LONG obj_id, LONG child_id) {
 	}
 }
 
-static void CALLBACK win_event_proc(
-	HWINEVENTHOOK hook,
-	DWORD event,
-	HWND hwnd,
-	LONG id_object,
-	LONG id_child,
-	DWORD event_thread,
-	DWORD event_time
-) {
-	(void)hook;
-	(void)event_time;
+static void handle_win_event(DWORD event, HWND hwnd, LONG id_object, LONG id_child, DWORD event_thread) {
 	if (!g_ipc_client || !linda_ipc_is_connected(g_ipc_client)) {
-		return;
-	}
-	/* Ignore non-content window chrome objects (e.g. scrollbars firing valueChange on every LB_ADDSTRING). */
-	if (id_object == OBJID_VSCROLL || id_object == OBJID_HSCROLL ||
-		id_object == OBJID_SIZEGRIP || id_object == OBJID_TITLEBAR ||
-		id_object == OBJID_CURSOR || id_object == OBJID_SOUND) {
 		return;
 	}
 	DWORD pid = 0;
@@ -906,6 +890,109 @@ static void CALLBACK win_event_proc(
 				emit_snapshot_event("a11y.event", kind, &snap);
 			}
 		}
+	}
+}
+
+/* A handler asks windows things, and while it waits for an answer Wine delivers the next events, which
+ * used to enter the handler again inside itself. An installer's progress bar sends them faster than its
+ * window answers, so that went on until the stack was full. Events that arrive meanwhile wait here. */
+#define MAX_QUEUED_EVENTS 512u
+#define EVENT_RUN_BUDGET_MS 40u
+
+typedef struct {
+	DWORD event;
+	HWND hwnd;
+	LONG id_object;
+	LONG id_child;
+	DWORD thread;
+} queued_event_t;
+
+static queued_event_t g_queued_events[MAX_QUEUED_EVENTS];
+static size_t g_queued_events_len = 0;
+static bool g_handling_event = false;
+static bool g_run_events_posted = false;
+
+/* Whether the handler only reads how the object is now, so that one waiting event stands for all of them */
+static bool event_tells_current_state(DWORD event) {
+	return event == EVENT_OBJECT_LOCATIONCHANGE || event == EVENT_OBJECT_NAMECHANGE ||
+		event == EVENT_OBJECT_VALUECHANGE || event == EVENT_OBJECT_STATECHANGE ||
+		event == EVENT_OBJECT_DESCRIPTIONCHANGE || event == LINDA_IA2_EVENT_TEXT_CARET_MOVED;
+}
+
+static void remove_queued_event(size_t at) {
+	--g_queued_events_len;
+	memmove(
+		&g_queued_events[at], &g_queued_events[at + 1], (g_queued_events_len - at) * sizeof(g_queued_events[0])
+	);
+}
+
+static void queue_event(const queued_event_t *ev) {
+	if (event_tells_current_state(ev->event)) {
+		for (size_t i = 0; i < g_queued_events_len; ++i) {
+			if (g_queued_events[i].event == ev->event && g_queued_events[i].hwnd == ev->hwnd &&
+				g_queued_events[i].id_object == ev->id_object && g_queued_events[i].id_child == ev->id_child) {
+				return;
+			}
+		}
+	}
+	if (g_queued_events_len == MAX_QUEUED_EVENTS) {
+		/* Make room with the oldest that matters least; a focus or a window that opened is kept longest */
+		size_t drop = 0;
+		for (size_t i = 0; i < g_queued_events_len; ++i) {
+			if (event_tells_current_state(g_queued_events[i].event)) {
+				drop = i;
+				break;
+			}
+		}
+		remove_queued_event(drop);
+	}
+	g_queued_events[g_queued_events_len++] = *ev;
+}
+
+/* Handle the waiting events in order. When more keep coming, the rest are left for a posted message, so
+ * that Linda's requests, which are posted too, get their turn. */
+void events_run_queue(void) {
+	if (g_handling_event) {
+		return;
+	}
+	g_handling_event = true;
+	ULONGLONG began = GetTickCount64();
+	while (g_queued_events_len > 0 && GetTickCount64() - began < EVENT_RUN_BUDGET_MS) {
+		queued_event_t ev = g_queued_events[0];
+		remove_queued_event(0);
+		handle_win_event(ev.event, ev.hwnd, ev.id_object, ev.id_child, ev.thread);
+	}
+	g_handling_event = false;
+	g_run_events_posted =
+		g_queued_events_len > 0 && g_sink_hwnd && PostMessageW(g_sink_hwnd, WM_LINDA_RUN_EVENTS, 0, 0);
+}
+
+static void CALLBACK win_event_proc(
+	HWINEVENTHOOK hook,
+	DWORD event,
+	HWND hwnd,
+	LONG id_object,
+	LONG id_child,
+	DWORD event_thread,
+	DWORD event_time
+) {
+	(void)hook;
+	(void)event_time;
+	if (!g_ipc_client || !linda_ipc_is_connected(g_ipc_client)) {
+		return;
+	}
+	/* Ignore non-content window chrome objects (e.g. scrollbars firing valueChange on every LB_ADDSTRING). */
+	if (id_object == OBJID_VSCROLL || id_object == OBJID_HSCROLL ||
+		id_object == OBJID_SIZEGRIP || id_object == OBJID_TITLEBAR ||
+		id_object == OBJID_CURSOR || id_object == OBJID_SOUND) {
+		return;
+	}
+	queued_event_t ev = {event, hwnd, id_object, id_child, event_thread};
+	queue_event(&ev);
+	/* Events come before posted messages: handled here while a run is already posted, a flood would keep
+	 * that run, and every request from Linda, from ever being reached */
+	if (!g_run_events_posted) {
+		events_run_queue();
 	}
 }
 
@@ -1183,6 +1270,8 @@ void events_init(void) {
 }
 
 void events_shutdown(void) {
+	g_queued_events_len = 0;
+	g_run_events_posted = false;
 	if (g_win_event_hook) {
 		UnhookWinEvent(g_win_event_hook);
 		g_win_event_hook = NULL;

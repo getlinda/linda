@@ -2995,6 +2995,10 @@ static LRESULT CALLBACK sink_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 		uia_discard_lres((int64_t)lParam);
 		return 0;
 	}
+	if (msg == WM_LINDA_RUN_EVENTS) {
+		events_run_queue();
+		return 0;
+	}
 	if (msg == WM_LINDA_ENSURE_HOOK) {
 		return bridge_ensure_thread_hooked((DWORD)wParam, (uint32_t)lParam) ? 1 : 0;
 	}
@@ -3128,6 +3132,8 @@ static LRESULT CALLBACK sink_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 		const COPYDATASTRUCT *cds = (const COPYDATASTRUCT *)lParam;
 		if (cds->dwData == LINDA_COPYDATA_MENU_EVENT &&
 			cds->cbData == sizeof(linda_hook_menu_msg_t) && cds->lpData) {
+			/* What happened before it is told before it */
+			events_run_queue();
 			events_handle_hook_menu((const linda_hook_menu_msg_t *)cds->lpData);
 			return 1;
 		}
@@ -3265,6 +3271,33 @@ static void close_bridge_worker_handles(void) {
 	if (g_worker_parent_proc) {
 		CloseHandle(g_worker_parent_proc);
 		g_worker_parent_proc = NULL;
+	}
+}
+
+/* What the process ends with when its main thread died and the others did not */
+#define BRIDGE_EXIT_MAIN_THREAD_DIED 70u
+
+/* Wine ends only the thread whose stack overflows. Without its main thread the bridge told nothing any
+ * more, but it still held its mutex and its connection, so no other could take its place. */
+static DWORD WINAPI main_thread_watch_proc(LPVOID arg) {
+	HANDLE main_thread = (HANDLE)arg;
+	WaitForSingleObject(main_thread, INFINITE);
+	TerminateProcess(GetCurrentProcess(), BRIDGE_EXIT_MAIN_THREAD_DIED);
+	return 0;
+}
+
+static void watch_main_thread(void) {
+	HANDLE self = NULL;
+	if (!DuplicateHandle(
+			GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &self, SYNCHRONIZE, FALSE, 0
+		)) {
+		return;
+	}
+	HANDLE watch = CreateThread(NULL, 64 * 1024, main_thread_watch_proc, self, 0, NULL);
+	if (watch) {
+		CloseHandle(watch);
+	} else {
+		CloseHandle(self);
 	}
 }
 
@@ -3629,6 +3662,48 @@ static void WINAPI bridge_service_ctrl_handler(DWORD ctrl) {
 	}
 }
 
+#define SERVICE_MAX_RESTARTS 5u
+#define SERVICE_RESTART_WINDOW_MS 60000u
+
+/* Wait until the service is stopped, and start a worker that crashed again. bridge_run itself returns 0 to
+ * 3, for a worker that is not needed or finds no Linda: that one is left as it is. A worker that keeps
+ * crashing is given up after a few times in a minute. */
+static void service_watch_worker(void) {
+	ULONGLONG began = GetTickCount64();
+	unsigned int restarts = 0;
+	while (g_service_worker_proc) {
+		HANDLE waits[2] = {g_service_stop_event, g_service_worker_proc};
+		if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) {
+			return;
+		}
+		DWORD code = 0;
+		if (!GetExitCodeProcess(g_service_worker_proc, &code) || code <= 3) {
+			break;
+		}
+		ULONGLONG now = GetTickCount64();
+		if (now - began > SERVICE_RESTART_WINDOW_MS) {
+			began = now;
+			restarts = 0;
+		}
+		if (++restarts > SERVICE_MAX_RESTARTS ||
+			WaitForSingleObject(g_service_stop_event, 500) == WAIT_OBJECT_0) {
+			break;
+		}
+		CloseHandle(g_service_worker_proc);
+		g_service_worker_proc = NULL;
+		if (g_service_worker_stop) {
+			CloseHandle(g_service_worker_stop);
+			g_service_worker_stop = NULL;
+		}
+		if (!spawn_bridge_worker_child(
+				GetCurrentProcessId(), 0, &g_service_worker_proc, &g_service_worker_stop
+			)) {
+			break;
+		}
+	}
+	WaitForSingleObject(g_service_stop_event, INFINITE);
+}
+
 static void WINAPI bridge_service_main(DWORD argc, LPWSTR *argv) {
 	(void)argc;
 	(void)argv;
@@ -3648,7 +3723,7 @@ static void WINAPI bridge_service_main(DWORD argc, LPWSTR *argv) {
 	);
 	int rc = 0;
 	if (spawned) {
-		WaitForSingleObject(g_service_stop_event, INFINITE);
+		service_watch_worker();
 		if (g_service_worker_stop) {
 			SetEvent(g_service_worker_stop);
 		}
@@ -3724,6 +3799,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLi
 	}
 	g_desktop_worker_mode = desktop_worker_mode;
 	g_switch_to_default_desktop = !system_mode;
+	if (!service_mode) {
+		watch_main_thread();
+	}
 	if (service_mode) {
 		g_service_hinst = hInstance;
 		static wchar_t svc_name[] = L"LindaWineBridge";

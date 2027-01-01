@@ -336,8 +336,14 @@ class TestObjectNavigation:
 		"return value",
 		"Text in a division",
 		"and a paragraph in it",
+		"Tail text",
+		"First block",
+		"Between",
+		"Second block",
+		"Last text",
 		"Quantity",
 		"Add button",
+		"now",
 	)
 
 	def move(self, session: Session, chord: str) -> list[str]:

@@ -307,14 +307,11 @@ def resetConfiguration(factoryDefaults=False):
 	import bdDetect
 	import hwIo
 	import tones
-	import screenCurtain
 	import mathPres
 	import textUtils._wordSeg
 
 	log.debug("Terminating vision")
 	vision.terminate()
-	log.debug("Terminating Screen Curtain")
-	screenCurtain.terminate()
 	log.debug("Terminating math presentation")
 	mathPres.terminate()
 	log.debug("Terminating braille")
@@ -380,8 +377,6 @@ def resetConfiguration(factoryDefaults=False):
 	# Vision
 	log.debug("initializing vision")
 	vision.initialize()
-	log.debug("initializing Screen Curtain")
-	screenCurtain.initialize()
 	log.debug("Reloading user and locale input gesture maps")
 	inputCore.manager.loadUserGestureMap()
 	inputCore.manager.loadLocaleGestureMap()

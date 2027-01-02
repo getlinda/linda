@@ -55,6 +55,11 @@ def _timeLocale() -> str:
 	return next((value for name in ("LC_ALL", "LC_TIME", "LANG") if (value := os.environ.get(name))), "")
 
 
+def timeLocale() -> str | None:
+	"""The user's locale for dates and times as NVDA spells a language, or None for the C locale."""
+	return _nvdaName(_timeLocale())
+
+
 def messagesLanguages() -> list[str]:
 	"""The languages the user wants messages in, most wanted first, as NVDA spells them.
 
@@ -410,8 +415,11 @@ def _writeDateTime(
 	timeStyle: int,
 	dateStyle: int,
 	fallbackFormat: str,
+	is24Hour: bool | None = None,
 ) -> str:
-	name = _nvdaName(_timeLocale() if windowsLocale is None else windowsLocale) or _ICU_POSIX_LOCALE
+	name = (timeLocale() if windowsLocale is None else _nvdaName(windowsLocale)) or _ICU_POSIX_LOCALE
+	if is24Hour is not None:
+		name += "@hours=h23" if is24Hour else "@hours=h12"
 	fields = time.localtime() if when is None else when.timetuple()
 	text = _icuDateTime(fields, timeStyle, dateStyle, name)
 	if text is None:
@@ -427,6 +435,7 @@ def formatTime(
 	seconds: bool,
 ) -> str:
 	"""A time of day as the user's locale for dates and times writes it, for winKernel.GetTimeFormatEx.
+	The user's own locale is written on the 12-hour or the 24-hour clock their desktop is set to show.
 
 	:param windowsLocale: A locale name such as "pl-PL", or None for the user's own, which is read from
 		the environment rather than from the process's locale, which NVDA sets to its interface language.
@@ -435,9 +444,12 @@ def formatTime(
 	"""
 	if picture is not None:
 		raise NoLinuxImplementation("winKernel.GetTimeFormatEx with a format picture")
+	from linuxPlatform import clockFormat
+
+	is24Hour = clockFormat.is24Hour() if windowsLocale is None else None
 	if seconds:
-		return _writeDateTime(windowsLocale, when, _ICU_MEDIUM, _ICU_NONE, "%X")
-	return _writeDateTime(windowsLocale, when, _ICU_SHORT, _ICU_NONE, "%H:%M")
+		return _writeDateTime(windowsLocale, when, _ICU_MEDIUM, _ICU_NONE, "%X", is24Hour)
+	return _writeDateTime(windowsLocale, when, _ICU_SHORT, _ICU_NONE, "%H:%M", is24Hour)
 
 
 def formatDate(

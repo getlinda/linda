@@ -54,6 +54,9 @@ LOOK_ROUND_TRIP = 0.05
 #: Seconds without a window event after which a switch between windows has settled: toolkits bounce
 #: activation between the window left and the one entered for a few milliseconds.
 WINDOW_QUIET = 0.03
+#: Seconds within which a window that said it is active and then not had the keyboard only in passing, as
+#: the one KWin gives it back to while its switcher closes: the window before it is then believed active.
+PASSING_ACTIVATION = 0.3
 #: Seconds after a top-level window shows at which it is asked whether it is active, while it has sent
 #: no window event of its own and no other window has: GTK 4 sends none for some new windows, measured
 #: becoming active 20 ms and 4.1 s after they showed. The same as the focus handler's
@@ -165,6 +168,8 @@ class AtspiCaptureFeed:
 		self._foreground: Key | None = None
 		#: The windows whose last word was that they are active, the latest last.
 		self._active: list[Key] = []
+		#: When the foreground last said it is active.
+		self._activatedAt = 0.0
 		self._externalForeground: int | None = None
 		self._processes: dict[str, int] = {}
 		self._askingProcess: set[str] = set()
@@ -444,6 +449,7 @@ class AtspiCaptureFeed:
 			elif len(self._active) >= MAX_ACTIVE:
 				del self._active[0]
 			self._active.append(key)
+			self._activatedAt = now
 			self._foreground = key
 			self._followFocus(now)
 		if key[0] not in self._processes:
@@ -452,11 +458,22 @@ class AtspiCaptureFeed:
 	def _deactivated(self, key: Key, now: float) -> None:
 		with self._lock:
 			self._lastWindowEventAt = now
+			passing = now - self._activatedAt < PASSING_ACTIVATION
 			candidate = self._leave(lambda window: window == key)
 			if self._foreground is None and self._externalForeground is not None:
 				self._promoteExternalForeground()
 			self._followFocus(now)
-		self._confirm(candidate)
+		if candidate is not None and passing:
+			self._readState(candidate, self._checkStillShowing)
+		else:
+			self._confirm(candidate)
+
+	def _checkStillShowing(self, key: Key, states: list[int] | None) -> None:
+		"""Of a window another took the keyboard from in passing, whether it is there. Whether it is active is
+		not asked: a Chromium window has no active state for as long as the program counts a menu as open,
+		which can outlast the menu, and browse mode's arrows then went to the page as well."""
+		if states is None or not _hasState(states, STATE_SHOWING):
+			self._deactivated(key, self._now())
 
 	def _leave(self, gone: Callable[[Key], bool]) -> Key | None:
 		"""Forget the windows gone says are no longer active. When the foreground is among them, the

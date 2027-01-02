@@ -682,6 +682,21 @@ def _overtakenBy(window: Node) -> Node | None:
 	return _foreground
 
 
+def _isStillActive(window: Node | None) -> bool:
+	"""Whether window, which has said that it is active and not since that it is no longer, can be believed.
+	It is asked, as GTK 4's can go quiet, but for the active state of a Chromium window: that is missing
+	for as long as the program counts a menu as open, which can outlast the menu."""
+	if window is None:
+		return False
+	_clientModule.forgetCached(window)
+	c = client()
+	try:
+		states = c.states(window)
+		return "active" in states or ("showing" in states and c.toolkit(window).lower() == CHROMIUM_TOOLKIT)
+	except NodeGone:
+		return False
+
+
 def _isGone(window: Node) -> bool:
 	"""Whether window's application no longer knows it. One that does not answer may still."""
 	_clientModule.forgetCached(window)
@@ -1570,9 +1585,7 @@ def _trackWindow(event) -> Node | None:
 		_overtaken = None
 	elif source == _foreground:
 		returned = _overtaken
-		# Taken at its word, and only asked whether it is there: a Chromium window that said it is active has
-		# no active state for as long as the program counts a menu as open, which can outlast the menu.
-		if returned is not None and not _isGone(returned):
+		if _isStillActive(returned):
 			log.debug(f"AT-SPI: {returned} was activated before it and is the foreground again")
 			wineArbitrator.onAtspiNativeWindowActivated(processIDOf(returned))
 			_setForeground(returned)

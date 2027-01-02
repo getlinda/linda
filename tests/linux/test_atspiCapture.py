@@ -343,6 +343,26 @@ def test_windowLeftSaysItIsActiveLate(tmp_path: Path) -> None:
 	)
 
 
+def test_windowLeftInPassingNeedsNoActiveState(tmp_path: Path) -> None:
+	"""KWin gives the keyboard back to the window being left as its switcher closes, which that window can
+	say after the page chosen said it is active. The page's window is believed then though its states do
+	not say so, as Chromium's do not while it counts a menu as open, but not when it is gone or hidden."""
+	runLogic(
+		tmp_path,
+		"""\
+		for answer, kept in ((states(STATE_SHOWING), True), (states(), False), (None, False)):
+			feed = anchoredOnFirst(t)
+			feed._onWindowEvent(FIRST, False, t + 1)
+			feed._onWindowEvent(FIRST, True, t + 2)
+			feed._onWindowEvent(OTHER, True, t + 2.001)
+			feed._onWindowEvent(OTHER, False, t + 2.002)
+			assert feed.foreground[:2] == FIRST and feed.captureState.focused
+			feed.answer("state", FIRST, answer)
+			assert feed.captureState.focused is kept, (answer, feed.foreground)
+		""",
+	)
+
+
 def test_ownWindowIsNeverTheAnchor(tmp_path: Path) -> None:
 	runLogic(
 		tmp_path,

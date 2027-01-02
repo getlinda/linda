@@ -1254,7 +1254,8 @@ SWITCH_BOUNCE = (
 	LEFT = [("window:deactivate", frame, 0, 0, None)]
 
 
-	def switch(*batches, chosenStates=("showing", "active")):
+	def switch(*batches, chosenStates=("showing", "active"), toolkit="Qt"):
+		atspiClient._client.toolkit = lambda n: toolkit if n.busName == BUS2 else "Qt"
 		handler._rescans.clear()
 		# As NVDA has it once the switch has begun: the window left said so as Alt+Tab was pressed.
 		handler._setForeground(frame, active=False)
@@ -1277,7 +1278,10 @@ SWITCH_BOUNCE = (
 		"bounce in a later batch": switch(ACTIVATED, BOUNCE + LEFT),
 		"bounce over two batches": switch(ACTIVATED, BOUNCE, LEFT),
 		"chosen says it twice": switch(ACTIVATED + BOUNCE + ACTIVATED[:1] + LEFT),
-		"chosen without the active state": switch(ACTIVATED + BOUNCE + LEFT, chosenStates=["showing"]),
+		"Chromium without the active state": switch(
+			ACTIVATED + BOUNCE + LEFT, chosenStates=["showing"], toolkit="Chromium"
+		),
+		"chosen no longer active": switch(ACTIVATED + BOUNCE + LEFT, chosenStates=["showing"]),
 		"chosen gone since": switch(ACTIVATED + BOUNCE + LEFT, chosenStates=["defunct"]),
 		"chosen says nothing": switch(BOUNCE + LEFT),
 	}
@@ -1287,8 +1291,8 @@ SWITCH_BOUNCE = (
 
 def test_switchGoesToTheWindowChosenWhateverTheOneLeftSaysLast(tmp_path: Path) -> None:
 	"""In a Wayland session the window chosen keeps the focus when the one left says last that it was
-	active for a moment, in one batch or several, and though its states do not say that it is active, as
-	Chromium's do not for as long as it counts a menu as open; and when nothing on the bus was chosen, the one left
+	active for a moment, in one batch or several, and, if it is Chromium's, though its states do not say that it
+	is active, as they do not for as long as it counts a menu as open; and when nothing on the bus was chosen, the one left
 	does not take the focus back with what it said before it deactivated, so that NVDA looks for the
 	active window."""
 	code = SWITCH_BOUNCE.replace("WAYLAND", "True")
@@ -1306,7 +1310,8 @@ def test_switchGoesToTheWindowChosenWhateverTheOneLeftSaysLast(tmp_path: Path) -
 			False,
 		],
 		"chosen says it twice": toChosen,
-		"chosen without the active state": toChosen,
+		"Chromium without the active state": toChosen,
+		"chosen no longer active": [[], False, "/frame", True],
 		"chosen gone since": [[], False, "/frame", True],
 		"chosen says nothing": [[], False, "/frame", True],
 	}, done.value

@@ -88,6 +88,21 @@ class AppHung(NodeGone):
 	"""The accessible's application has stopped answering, so it was not asked."""
 
 
+#: libatspi's proxies whose nodes are gone, until releaseProxies lets go of them.
+_unreleased: collections.deque[object] = collections.deque()
+
+
+def releaseProxies() -> None:
+	"""Let go of the proxies of the nodes that are gone. Main thread only, and not as an error is raised.
+
+	A node can go on any thread, as Python collects cyclic garbage on whichever thread makes it due.
+	PyGObject would then empty the proxy's wrapper, which the main thread could just have been given for
+	an event, and libatspi, which is not thread safe, would dispose of the proxy on that thread. As it
+	disposes of one it also calls the listener, which fails while an exception is on its way up."""
+	while _unreleased:
+		_unreleased.popleft()
+
+
 @dataclasses.dataclass(frozen=True, eq=False)
 class Node:
 	busName: str
@@ -106,6 +121,10 @@ class Node:
 
 	def __hash__(self) -> int:
 		return hash(self.key)
+
+	def __del__(self, keep: Callable[[object], None] = _unreleased.append) -> None:
+		if self.ref is not None:
+			keep(self.ref)
 
 
 @dataclasses.dataclass
@@ -821,6 +840,10 @@ class Client:
 
 		def onEvent(event) -> None:
 			eventType = event.type
+			if eventType == "object:state-changed:defunct":
+				# libatspi sends it itself as it disposes of a proxy, whose source is to be left alone: a node
+				# made of it here would keep the proxy, to be disposed of again.
+				return
 			if not eventType or not _matchesEventTypes(eventType, registered):
 				return
 			anyData = None

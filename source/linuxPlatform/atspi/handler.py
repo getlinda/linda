@@ -1418,6 +1418,7 @@ def terminate() -> None:
 	_settleStartedAt = None
 	_desktopNode = None
 	_clientModule.forgetApplications()
+	_clientModule.releaseProxies()
 
 
 def _beginExit() -> None:
@@ -2957,6 +2958,7 @@ def pumpAll() -> None:
 		return
 	if _exiting:
 		return
+	_clientModule.releaseProxies()
 	now = time.monotonic()
 	if _isSettling(now):
 		# Window events are still arriving; everything waits, so that what comes after them is read in

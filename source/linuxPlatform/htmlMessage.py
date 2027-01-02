@@ -67,8 +67,9 @@ class _TextOf(HTMLParser):
 		self.actions: list[tuple[str, str]] = []
 		self._hidden = 0
 		self._pre = 0
-		#: The action of the link being read and the parts its text starts at.
-		self._link: tuple[str, int] | None = None
+		#: Action, start of the link text and explicit label, if any.
+		self._link: tuple[str, int, str] | None = None
+		self._linkImages: list[int] = []
 
 	def _breakLine(self) -> None:
 		if self.parts and not self.parts[-1].endswith("\n"):
@@ -81,10 +82,27 @@ class _TextOf(HTMLParser):
 			self._breakLine()
 			if tag == "li":
 				self.parts.append("• ")
+		if tag == "img":
+			image = dict(attrs)
+			if (image.get("aria-hidden") or "").lower() == "true" or (image.get("role") or "").lower() in (
+				"none",
+				"presentation",
+			):
+				return
+			name = (image.get("aria-label") or "").strip() or image.get("alt") or ""
+			start = len(self.parts)
+			self.handle_data(name)
+			if self._link and len(self.parts) > start:
+				self._linkImages.append(start)
 		if tag == "a":
 			href = dict(attrs).get("href") or ""
 			if href.lower().startswith(ACTION_URL_PREFIX):
-				self._link = (href[len(ACTION_URL_PREFIX) :], len(self.parts))
+				self._link = (
+					href[len(ACTION_URL_PREFIX) :],
+					len(self.parts),
+					(dict(attrs).get("aria-label") or "").strip(),
+				)
+				self._linkImages.clear()
 		if tag == "pre":
 			self._pre += 1
 		elif tag in ("td", "th") and self.parts and not self.parts[-1].endswith(("\n", "\t")):
@@ -92,9 +110,17 @@ class _TextOf(HTMLParser):
 
 	def handle_endtag(self, tag: str) -> None:
 		if tag == "a" and self._link is not None:
-			action, start = self._link
+			action, start, name = self._link
 			self._link = None
-			label = " ".join("".join(self.parts[start:]).split()) or action
+			if len(self._linkImages) == 1:
+				# An icon may repeat the caption of the same action.
+				icon = self._linkImages[0]
+				caption = "".join(self.parts[start:icon] + self.parts[icon + 1 :]).strip()
+				if name and not caption:
+					self.parts[start:] = [name]
+				elif caption and caption.split() == self.parts[icon].split():
+					self.parts[start:] = [caption]
+			label = name or " ".join("".join(self.parts[start:]).split()) or action
 			self.actions.append((label, action))
 		if tag in _HIDDEN:
 			self._hidden = max(0, self._hidden - 1)
@@ -104,7 +130,9 @@ class _TextOf(HTMLParser):
 			self._pre = max(0, self._pre - 1)
 
 	def handle_startendtag(self, tag: str, attrs) -> None:
-		if tag in _BLOCKS:
+		if tag == "img":
+			self.handle_starttag(tag, attrs)
+		elif tag in _BLOCKS:
 			self._breakLine()
 
 	def handle_data(self, data: str) -> None:

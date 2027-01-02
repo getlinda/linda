@@ -14,6 +14,7 @@ counted by their roles only, and only in small containers.
 import os
 import re
 import time
+from itertools import zip_longest
 from typing import ClassVar
 
 import api
@@ -30,7 +31,7 @@ from linuxPlatform.atspi.roles import ROLES, mapStates
 from locationHelper import RectLTWH
 from scriptHandler import isScriptWaiting
 
-from NVDAObjects import NVDAObject
+from NVDAObjects import NVDAObject, NVDAObjectTextInfo
 from NVDAObjects.AtSpi.chromium import ChromiumObject, ChromiumRichTextEditor, WebLandmark
 from NVDAObjects.AtSpi.deletion import DeletionEcho, JavaTypedOver
 from NVDAObjects.AtSpi.qtText import QtReadOnlyText
@@ -144,6 +145,8 @@ DESCENDANT_NAMED_ROLES = frozenset(
 )
 #: Roles whose descendants are not read when an object is named from the text inside it.
 _OPAQUE_RAW_ROLES = frozenset({"list", "list box", "table", "tree", "tree table", "menu", "popup menu"})
+#: Raw roles of the blocks of a page that simple review looks into for their text.
+_TEXT_BLOCK_RAW_ROLES = frozenset({"paragraph", "section"})
 #: How the names GTK's own dialogs give their layout boxes end.
 _LAYOUT_NAME_SUFFIXES = (" Revealer", " Stack", " Layer")
 _keyName = re.compile(r"<(\w+)>")
@@ -339,6 +342,40 @@ def _descendantText(node: Node) -> str:
 	except NodeGone:
 		pass
 	return " ".join(texts)
+
+
+def _webTextRuns(node: Node, text: str, depth: int = 0) -> dict[int, str]:
+	"""Text in the gaps before, between and after children, indexed by the next child's position.
+
+	Keep inline names in the surrounding sentence. A block or control has its own stop, so the
+	text after it starts a new run instead of being read before it.
+	"""
+	c = _client()
+	first, *rest = text.split(typedChars.EMBEDDED_OBJECT)
+	runs = {}
+	start = 0
+	parts = [first]
+	children = childNodes(node, limit=min(len(rest), CHILD_LIMIT)) if rest else []
+	for index, (child, after) in enumerate(zip_longest(children, rest)):
+		inline = False
+		if child is not None and depth < DESCENDANT_TEXT_DEPTH:
+			inline = c.attributes(child).get("display", "block").startswith("inline") and (
+				c.role(child) == "link" or "focusable" not in c.states(child)
+			)
+		if inline:
+			name = c.name(child)
+			if not name and "Text" in c.interfaces(child):
+				name = " ".join(_webTextRuns(child, c.text(child), depth + 1).values())
+			parts.append(name)
+		else:
+			if section := "".join(parts).strip():
+				runs[start] = section
+			start = index + 1
+			parts = []
+		parts.append(after or "")
+	if section := "".join(parts).strip():
+		runs[start] = section
+	return runs
 
 
 def _formatAccelerator(gtkAccel: str) -> str:
@@ -888,7 +925,19 @@ class AtSpi(NVDAObject):
 			return name
 		if role in DESCENDANT_NAMED_ROLES or (role == Role.STATUSBAR and self.toolkit == GTK4):
 			return _descendantText(self.node)
+		if role == Role.STATICTEXT and self.toolkit == GECKO and "Text" in self.atspiInterfaces:
+			# Firefox leaves a page's code element unnamed.
+			return self._pageText
 		return name
+
+	_pageText: str
+
+	def _get__pageText(self) -> str:
+		"""An object of a page's own text, with that of its links, code and pictures."""
+		try:
+			return " ".join(_webTextRuns(self.node, _client().text(self.node)).values())
+		except NodeGone:
+			return ""
 
 	def _get_isPresentableFocusAncestor(self) -> bool:
 		if self.atspiRole == "file chooser" and self.role != Role.DIALOG:
@@ -1157,19 +1206,59 @@ class AtSpi(NVDAObject):
 			return None
 		return super().simpleFirstChild
 
+	_webText: dict[int, str]
+
+	def _get__webText(self) -> dict[int, str]:
+		if (
+			self.atspiRole not in _TEXT_BLOCK_RAW_ROLES
+			or self.toolkit != GECKO
+			or "Text" not in self.atspiInterfaces
+			or "editable" in self.atspiStates
+			or self.presentationType != self.presType_layout
+		):
+			return {}
+		try:
+			text = _client().text(self.node)
+			if text.replace(typedChars.EMBEDDED_OBJECT, "").strip():
+				return _webTextRuns(self.node, text)
+		except NodeGone:
+			pass
+		return {}
+
+	def _reviewChild(self, last: bool):
+		if self._webText:
+			index = self.childCount if last else 0
+			if text := self._webText.get(index):
+				return WebBlockText(chooseBestAPI=False, node=self.node, index=index, text=text)
+		return self.lastChild if last else self.firstChild
+
+	def _reviewSibling(self, previous: bool):
+		if (
+			self.toolkit == GECKO
+			and isinstance(parent := self.parent, AtSpi)
+			and parent._webText
+			and (index := self.indexInParent) is not None
+		):
+			if not previous:
+				index += 1
+			if text := parent._webText.get(index):
+				return WebBlockText(chooseBestAPI=False, node=parent.node, index=index, text=text)
+		return self.previous if previous else self.next
+
 	def _findSimpleNext(self, useChild=False, useParent=True, goPrevious=False):
 		"""Walk layout objects in review order without recursing once per GTK sibling.
 
 		A stale index can take us back to the same accessible in a fresh Python wrapper.
 		Track bus addresses and resume at the enclosing layout's sibling on a cycle.
+		A text run shares its block's node, so it must not mark the block itself as visited.
 		"""
-		sibling = "previous" if goPrevious else "next"
-		child = "lastChild" if goPrevious else "firstChild"
-		seen = {self.node}
+		seen = set() if isinstance(self, WebBlockText) else {self.node}
 		ancestor = self
 		pending = [self]
-		item = getattr(self, child) if useChild else None
+		item = self._reviewChild(goPrevious) if useChild else None
 		while True:
+			if isinstance(item, WebBlockText):
+				return item
 			if item and item.node not in seen:
 				seen.add(item.node)
 				presentation = item.presentationType
@@ -1177,10 +1266,10 @@ class AtSpi(NVDAObject):
 					return item
 				pending.append(item)
 				if presentation == self.presType_layout:
-					item = getattr(item, child)
+					item = item._reviewChild(goPrevious)
 					continue
 			if pending:
-				item = getattr(pending.pop(), sibling)
+				item = pending.pop()._reviewSibling(goPrevious)
 				continue
 			if not useParent:
 				return None
@@ -1188,7 +1277,7 @@ class AtSpi(NVDAObject):
 			if not ancestor or ancestor.node in seen or ancestor.presentationType == self.presType_content:
 				return None
 			seen.add(ancestor.node)
-			item = getattr(ancestor, sibling)
+			item = ancestor._reviewSibling(goPrevious)
 
 	def _get_indexInParent(self) -> int | None:
 		try:
@@ -1500,6 +1589,47 @@ def _topLevelNodes() -> list[Node]:
 		except NodeGone:
 			continue
 	return result
+
+
+class WebBlockText(AtSpi):
+	"""A run of text in a Firefox block. Its index is the number of real children before it."""
+
+	def __init__(self, node: Node, index: int, text: str) -> None:
+		self.node = node
+		self._index = index
+		self._text = text
+		# Not registered with the handler: the block's events are for the block's own object.
+		super(AtSpi, self).__init__()
+
+	def _isEqual(self, other) -> bool:
+		return isinstance(other, WebBlockText) and self._index == other._index and super()._isEqual(other)
+
+	def _computeRole(self) -> Role:
+		return Role.STATICTEXT
+
+	def _get_name(self) -> str:
+		return self._text
+
+	def _get_TextInfo(self):
+		return NVDAObjectTextInfo
+
+	def _get_parent(self):
+		return handler.getObject(self.node)
+
+	def _get_childCount(self) -> int:
+		return 0
+
+	def _get_children(self) -> list:
+		return []
+
+	def _get_next(self):
+		return self.parent.getChild(self._index) if self._index < self.parent.childCount else None
+
+	def _get_previous(self):
+		return self.parent.getChild(self._index - 1) if self._index else None
+
+	def _reviewSibling(self, previous: bool):
+		return self.previous if previous else self.next
 
 
 class RichTextEditor(AtSpi):

@@ -160,3 +160,32 @@ def test_textOfHtml(monkeypatch: pytest.MonkeyPatch):
 	)
 	assert text == "Head\nOne bold word.\n• A\n• B\n  kept\n  as is\n1\t2\nClose it web"
 	assert actions == [("Close it", "close")]
+
+
+def test_textOfHtmlImageAlternatives(monkeypatch: pytest.MonkeyPatch):
+	monkeypatch.syspath_prepend(str(harness.SOURCE))
+	from linuxPlatform import htmlMessage
+
+	text, actions = htmlMessage.textOf(
+		'<p>Status: <img alt="Ready &amp; waiting"></p>'
+		'<a href="nvda-action://details"><img alt="Show   details" /></a>'
+		'<img alt=""><img src="decoration.png"><template><img alt="Hidden"></template>',
+	)
+	assert text == "Status: Ready & waiting\nShow details"
+	assert actions == [("Show details", "details")]
+
+
+def test_textOfHtmlImageNames(monkeypatch: pytest.MonkeyPatch):
+	monkeypatch.syspath_prepend(str(harness.SOURCE))
+	from linuxPlatform import htmlMessage
+
+	text, actions = htmlMessage.textOf(
+		'<img role="presentation" alt="Decoration"><img role="none" alt="Border">'
+		'<img aria-hidden="true" alt="Hidden"><img alt="" title="Not a label">'
+		'<p><img aria-label="Online" alt="Green circle"></p>'
+		'<p><a href="nvda-action://save"><img alt="Save"/> Save</a></p>'
+		'<p><a href="nvda-action://open" aria-label="Open file"><img alt="Folder"></a></p>'
+		'<p><a href="nvda-action://next">Go <img alt="forward"></a></p>',
+	)
+	assert text == "Online\nSave\nOpen file\nGo forward"
+	assert actions == [("Save", "save"), ("Open file", "open"), ("Go forward", "next")]
